@@ -405,23 +405,27 @@ export function apply(ctx, rawConfig) {
       }
     };
 
-    // 读配置
+    // 配置读写：GET 读，POST 写。
+    //
+    // 这里**必须是一条路由**。曾经拆成两条同路径的 register，结果先注册的
+    // GET 处理器把 POST 也吞了 —— 客户端勾选框发 POST，拿回的是「当前配置」
+    // 而不是「已保存」，于是勾选立刻弹回、配置永远写不进去，而 HTTP 状态还是
+    // 200，什么错都看不出来。webServer.register 按路径去重，同路径只留第一条。
     registerRoute(`${API_PREFIX}/settings`, async (request, response) => {
-      json(response, 200, { settings: currentConfig() });
-    });
-
-    // 写一个字段
-    registerRoute(`${API_PREFIX}/settings`, async (request, response) => {
-      if (request.method !== 'POST') {
-        json(response, 405, { error: '只接受 POST' });
+      if (request.method === 'POST') {
+        const body = await readBody(request);
+        const settings = await writeSetting(body.path, body.value);
+        log(`设置已更新：${Array.isArray(body.path) ? body.path.join('.') : '?'} = ${
+          typeof body.value === 'string' ? (body.value === '' ? '(空)' : '(已填)') : body.value
+        }`);
+        json(response, 200, { ok: true, settings });
         return;
       }
-      const body = await readBody(request);
-      const settings = await writeSetting(body.path, body.value);
-      log(`设置已更新：${Array.isArray(body.path) ? body.path.join('.') : '?'} = ${
-        typeof body.value === 'string' ? (body.value === '' ? '(空)' : '(已填)') : body.value
-      }`);
-      json(response, 200, { ok: true, settings });
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        json(response, 405, { error: '只接受 GET / POST' });
+        return;
+      }
+      json(response, 200, { settings: currentConfig() });
     });
 
     // 发送测试通知

@@ -231,7 +231,7 @@ test('没有可用渠道时 sendTest 返回空数组而不是抛错', async () =
 
 /* ------------------- 设置卡与 Host 的路由接线 ------------------- */
 
-test('Host 注册了三条精确的 API 路由（settings 读写 + test）', async () => {
+test('Host 注册两条精确的 API 路由（settings + test），且 settings 不重复注册', async () => {
   const registrations = [];
   const ctx = {
     on: () => () => {},
@@ -249,15 +249,23 @@ test('Host 注册了三条精确的 API 路由（settings 读写 + test）', asy
   };
   apply(ctx, { channels: {} });
 
-  assert.ok(registrations.length >= 3, `至少三条路由，实际 ${registrations.length}`);
+  const paths = registrations.map((r) => r.path);
   for (const route of registrations) {
     assert.equal(route.kind, 'exact', `路由 ${route.path} 必须是精确匹配`);
     assert.ok(route.path.startsWith('/api/task-notify'), `路由前缀不对：${route.path}`);
     assert.equal(typeof route.handler, 'function');
   }
-  const paths = registrations.map((r) => r.path);
   assert.ok(paths.includes('/api/task-notify/settings'), '缺 settings 路由');
   assert.ok(paths.includes('/api/task-notify/test'), '缺 test 路由');
+
+  // 回归：settings 曾经注册了两次（读一次、写一次）。webServer 按路径去重，
+  // 先注册的读处理器会把 POST 一起吞掉 —— 客户端勾选框发出 POST，拿回的是
+  // 「当前配置」而不是「已保存」，勾选立刻弹回、配置永远写不进去，HTTP 还是 200。
+  assert.equal(
+    paths.filter((p) => p === '/api/task-notify/settings').length,
+    1,
+    `settings 只能注册一次，实际 ${paths.filter((p) => p === '/api/task-notify/settings').length} 次`,
+  );
 });
 
 test('GET /api/task-notify/settings 返回当前配置', async () => {
