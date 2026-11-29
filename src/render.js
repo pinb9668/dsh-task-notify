@@ -1,0 +1,207 @@
+/**
+ * 通知内容渲染：把事件流里的原始数据整理成一条给人看的中文通知。
+ *
+ * 数据来源（均为 DSH 已提交的会话事件，不猜、不补）：
+ *   assistant/message  带 data.usage（本轮 token）与 data.message（回复正文）
+ *   tool/call          带 data.name（用于统计「调用了几次工具」）
+ *   turn/start         带 data.turn，用来配对并计算耗时
+ *   turn/end           带 data.reason.kind（回合结局）
+ *   session/title      对话标题
+ */
+
+/** 回合结局的中文说法；未收录的原样返回英文，不硬翻。 */
+const REASON_LABELS = {
+  completed: '已完成',
+  error: '出错',
+  blocked: '被阻塞',
+  'max-tokens': '超出输出上限',
+  aborted: '已中止',
+  interrupted: '已中断',
+};
+
+export function reasonLabel(kind) {
+  return REASON_LABELS[kind] ?? String(kind ?? '未知');
+}
+
+/** 里程碑文案：不同结局给出不同的首要提示，避免「出错」也显示 ✅。 */
+export function statusBadge(kind) {
+  if (kind === 'completed') return '✅ 任务完成';
+  if (kind === 'error') return '❌ 任务出错';
+  if (kind === 'blocked') return '⏸️ 任务待处理';
+  if (kind === 'max-tokens') return '⚠️ 输出被截断';
+  if (kind === 'aborted' || kind === 'interrupted') return '⏹️ 任务已中止';
+  return 'ℹ️ 回合结束';
+}
+
+/** 毫秒 → 「3分12秒」/「1小时02分」/「840毫秒」。 */
+export function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '未知';
+  if (ms < 1000) return `${Math.round(ms)}毫秒`;
+  const totalSeconds = Math.round(ms / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}小时${String(minutes).padStart(2, '0')}分`;
+  if (minutes > 0) return `${minutes}分${String(seconds).padStart(2, '0')}秒`;
+  return `${seconds}秒`;
+}
+
+/** 数字加千分位，中文习惯用半角逗号。 */
+export function formatNumber(value) {
+  if (!Number.isFinite(value)) return '—';
+  return Math.round(value).toLocaleString('en-US');
+}
+
+/**
+ * 从事件流里汇总本轮的 token 用量。
+ *
+ * DSH 的 usage 挂在 assistant/message 上，一次回合可能有多条（多步推理），
+ * 所以要累加而不是取最后一条；字段缺失时按 0 计，并在返回值里标出缺项，
+ * 让渲染层能显示「未提供」而不是伪造一个 0。
+ */
+export function sumUsage(events, turn) {
+  const totals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    cachedReadTokens: 0,
+    seen: false,
+    missing: [],
+  };
+
+  for (const event of events) {
+    if (event?.type !== 'assistant/message') continue;
+    if (turn !== undefined && event?.data?.turn !== undefined && event.data.turn !== turn) continue;
+    const usage = event?.data?.usage;
+    if (!usage || typeof usage !== 'object') continue;
+    totals.seen = true;
+
+    const input = Number(usage.inputTokens);
+    const output = Number(usage.outputTokens);
+    const total = Number(usage.totalTokens);
+    const cached = Number(usage.cachedReadTokens);
+
+    if (Number.isFinite(input)) totals.inputTokens += input;
+    else if (!totals.missing.includes('输入')) totals.missing.push('输入');
+    if (Number.isFinite(output)) totals.outputTokens += output;
+    else if (!totals.missing.includes('输出')) totals.missing.push('输出');
+    if (Number.isFinite(total)) totals.totalTokens += total;
+    if (Number.isFinite(cached)) totals.cachedReadTokens += cached;
+  }
+
+  if (!totals.seen) return { ...totals, available: false };
+  if (totals.totalTokens === 0) {
+    totals.totalTokens = totals.inputTokens + totals.outputTokens;
+  }
+  return { ...totals, available: true };
+}
+
+/**
+ * 从事件流里取出最后一条 assistant 回复的纯文本，并裁到 maxChars。
+ * 只取 text 块；reasoning 不入通知正文。
+ */
+export function lastReplyText(events, maxChars = 400) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event?.type !== 'assistant/message') continue;
+    const content = event?.data?.message?.content;
+    if (!Array.isArray(content)) continue;
+    const text = content
+      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text)
+      .join('\n')
+      .trim();
+    if (text === '') continue;
+    if (text.length <= maxChars) return text;
+    return `${text.slice(0, maxChars).trimEnd()}…`;
+  }
+  return '';
+}
+
+/** 统计本轮工具调用次数与名称分布。 */
+export function toolSummary(events, turn) {
+  const counts = new Map();
+  for (const event of events) {
+    if (event?.type !== 'tool/call') continue;
+    if (turn !== undefined && event?.data?.turn !== undefined && event.data.turn !== turn) continue;
+    const name = event?.data?.name;
+    if (typeof name !== 'string' || name === '') continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  const top = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([name, count]) => `${name}×${count}`)
+    .join('、');
+  return { total, top };
+}
+
+/** 从事件流里找最近的会话标题。 */
+export function sessionTitle(events, fallback = 'DeepSeek Harness 任务') {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event?.type !== 'session/title') continue;
+    const title = event?.data?.title;
+    if (typeof title === 'string' && title.trim() !== '') return title.trim();
+  }
+  return fallback;
+}
+
+/**
+ * 渲染完整通知。
+ *
+ * 你要求的内容只有三块：概要、耗时、token 消耗。这里就只渲染这三块，
+ * 外加一行的标题与结局，不夹带会话 ID / git 分支这类噪音。
+ */
+export function renderNotification(input) {
+  const {
+    reasonKind,
+    durationMs,
+    events = [],
+    turn,
+    maxExcerptChars = 400,
+    modelLabel = '',
+  } = input;
+
+  const usage = sumUsage(events, turn);
+  const reply = lastReplyText(events, maxExcerptChars);
+  const tools = toolSummary(events, turn);
+  const title = sessionTitle(events);
+
+  const lines = [`**${statusBadge(reasonKind)}**　${reasonLabel(reasonKind)}`, ''];
+
+  // 概要
+  lines.push('**📋 任务概要**');
+  if (reply !== '') {
+    for (const line of reply.split('\n').slice(0, 6)) {
+      const trimmed = line.trim();
+      if (trimmed !== '') lines.push(`> ${trimmed}`);
+    }
+  } else {
+    lines.push('> 本轮没有文字回复');
+  }
+  if (tools.total > 0) {
+    lines.push('', `工具调用：${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
+  }
+
+  // 耗时
+  lines.push('', '**⏱️ 耗时**', `> ${formatDuration(durationMs)}`);
+
+  // token
+  lines.push('', '**🔢 token 消耗**');
+  if (!usage.available) {
+    lines.push('> 本轮未提供用量数据');
+  } else {
+    lines.push(
+      `> 输入 ${formatNumber(usage.inputTokens)}　输出 ${formatNumber(usage.outputTokens)}`,
+      `> 合计 **${formatNumber(usage.totalTokens)}**${usage.cachedReadTokens > 0 ? `（含缓存命中 ${formatNumber(usage.cachedReadTokens)}）` : ''}`,
+    );
+    if (usage.missing.length > 0) {
+      lines.push(`> 注：上游未提供 ${usage.missing.join('、')} token 数`);
+    }
+  }
+
+  const titleLine = modelLabel ? `${title} · ${modelLabel}` : title;
+  return { title: titleLine, body: lines.join('\n') };
+}

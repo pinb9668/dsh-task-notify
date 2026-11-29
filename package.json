@@ -1,0 +1,58 @@
+{
+  "name": "@morgan9668/dsh-task-notify",
+  "version": "1.1.1",
+  "type": "module",
+  "description": "任务完成通知：每个回合结束后，把任务概要、耗时与 token 消耗推送到飞书 / 钉钉 / 企业微信群机器人（微信通道预留）。配置页内嵌在 DSH 设置里。",
+  "author": "chenzhao",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "locale",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "__tests__"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.4"
+  },
+  "scripts": {
+    "test": "node __tests__/unit.mjs && node __tests__/settings.mjs && node __tests__/client.mjs && node __tests__/e2e.mjs"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "notification",
+    "webhook",
+    "feishu",
+    "dingtalk",
+    "wecom",
+    "token-usage"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

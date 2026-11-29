@@ -1,0 +1,450 @@
+/**
+ * @morgan9668/dsh-task-notify —— 任务结束通知。
+ *
+ * 监听 DSH 的会话事件流，在每个回合结束时把「概要 + 耗时 + token 消耗」
+ * 推送到用户配置的群机器人（企业微信 / 飞书 / 钉钉），微信通道预留。
+ *
+ * 三条硬约束：
+ *   1. fire-and-forget —— 任何发送失败只写日志，绝不向上抛，绝不阻塞 agent。
+ *   2. 不猜数据 —— token 用量只认 DSH 已提交的 `assistant/message.data.usage`；
+ *      上游没给就写「未提供」，不伪造 0。
+ *   3. 不给未实现的东西留假象 —— 微信通道没有凭据时如实回报「未配置」。
+ */
+
+import z from '@deepseek-ai/schemastery';
+
+import { isChannelReady, sendToChannel } from './src/channels.js';
+import { renderNotification } from './src/render.js';
+
+/**
+ * 不声明 inject。
+ *
+ * 插件唯一的挂载点是 `ctx.on('session/event')`，模型名只是锦上添花，
+ * 从 `session.requestHeader()` 读，读不到就留空。声明成必需服务会让
+ * 插件在缺少该服务的 profile 里停在 pending，那是自找的故障面。
+ */
+
+const DEFAULT_REASONS = ['completed', 'error', 'blocked'];
+
+/**
+ * 读会话的完整事件日志（按发生顺序，旧 → 新）。
+ *
+ * DSH 的 `Session` 类上真正的读法是 `snapshotEvents(fromSeq?, toSeqExclusive?)`；
+ * 更早的版本（0.1.0 / 0.1.1）只有 `events` getter。两条都要试，否则在新版
+ * harness 上会静默拿到 undefined——表现就是通知里概要为空、token 未提供。
+ *
+ * 任何读取失败都退化成空数组：内容降级可以接受，把异常抛给 harness 不行。
+ */
+export function sessionEvents(session) {
+  try {
+    if (typeof session?.snapshotEvents === 'function') {
+      const snapshot = session.snapshotEvents();
+      if (Array.isArray(snapshot)) return snapshot;
+    }
+    if (Array.isArray(session?.events)) return session.events;
+  } catch {
+    /* 落到空日志 */
+  }
+  return [];
+}
+
+/**
+ * Config 字段**故意不用** `.volatile()`。
+ *
+ * 这不是偷懒，是被 DSH 的实现逼出来的选择：`configEditor.edit()` 的第一件事是
+ *
+ *     const current = structuredClone(entry.options.config ?? {})
+ *
+ * 而 `.volatile()` 产出的是带 `get()` 函数的活引用对象，函数不可结构化克隆，
+ * 所以配置里只要有一个 volatile 字段，`structuredClone` 就抛
+ * `DataCloneError: () => v could not be cloned.`——**设置页任何写入都会失败**，
+ * 表现就是「勾选框点不动、保存没反应」。
+ *
+ * 代价：非 volatile 字段改完要重启 DSH 才生效。这个代价可以接受，
+ * 因为一个存不进去的即时生效毫无意义。
+ */
+export const Config = z.object({
+  enabled: z.boolean().default(true),
+  reasons: z.array(z.string()).default(DEFAULT_REASONS),
+  notifySubagents: z.boolean().default(false),
+  maxExcerptChars: z.number().min(50).max(2000).default(400),
+  timeoutMs: z.number().min(1000).max(30000).default(8000),
+  channels: z.object({
+    wechat: z.object({
+      enabled: z.boolean().default(false),
+      serverchanSendKey: z.string().default(''),
+      wxpusherAppToken: z.string().default(''),
+    }),
+    wecom: z.object({
+      enabled: z.boolean().default(false),
+      webhook: z.string().default(''),
+    }),
+    feishu: z.object({
+      enabled: z.boolean().default(false),
+      webhook: z.string().default(''),
+      secret: z.string().default(''),
+    }),
+    dingtalk: z.object({
+      enabled: z.boolean().default(false),
+      webhook: z.string().default(''),
+      secret: z.string().default(''),
+    }),
+  }),
+}).description('任务完成通知');
+
+/**
+ * 兼容旧的调用点：字段已不再是活引用，这里直接原样返回。
+ *
+ * 保留这个函数而不是删掉它，是因为测试与路由都按名字调用它；
+ * 删掉会让"解引用"这件事在代码里失去唯一的落点，将来有人再加
+ * volatile 字段时不知道要在这里处理。
+ */
+export function resolveConfig(raw) {
+  return raw;
+}
+
+/** 归一化配置：把 patch 里可能缺省/写错的字段收敛成可用形状。 */
+export function normalizeConfig(raw) {
+  const config = raw && typeof raw === 'object' ? raw : {};
+  const channels = config.channels && typeof config.channels === 'object' ? config.channels : {};
+
+  const pickString = (value) => (typeof value === 'string' ? value.trim() : '');
+
+  return {
+    enabled: config.enabled !== false,
+    reasons: Array.isArray(config.reasons) && config.reasons.length > 0
+      ? config.reasons.filter((entry) => typeof entry === 'string')
+      : DEFAULT_REASONS,
+    notifySubagents: config.notifySubagents === true,
+    maxExcerptChars: Number.isSafeInteger(config.maxExcerptChars) && config.maxExcerptChars > 0
+      ? config.maxExcerptChars
+      : 400,
+    timeoutMs: Number.isSafeInteger(config.timeoutMs) && config.timeoutMs > 0
+      ? config.timeoutMs
+      : 8000,
+    channels: {
+      wechat: {
+        enabled: channels.wechat?.enabled === true,
+        serverchanSendKey: pickString(channels.wechat?.serverchanSendKey),
+        wxpusherAppToken: pickString(channels.wechat?.wxpusherAppToken),
+      },
+      wecom: {
+        enabled: channels.wecom?.enabled === true,
+        webhook: pickString(channels.wecom?.webhook),
+      },
+      feishu: {
+        enabled: channels.feishu?.enabled === true,
+        webhook: pickString(channels.feishu?.webhook),
+        secret: pickString(channels.feishu?.secret),
+      },
+      dingtalk: {
+        enabled: channels.dingtalk?.enabled === true,
+        webhook: pickString(channels.dingtalk?.webhook),
+        secret: pickString(channels.dingtalk?.secret),
+      },
+    },
+  };
+}
+
+/** 当前真正可发送的渠道列表。 */
+export function readyChannels(config) {
+  const kinds = ['wecom', 'feishu', 'dingtalk', 'wechat'];
+  return kinds.filter((kind) => isChannelReady(config.channels[kind], kind));
+}
+
+export function apply(ctx, rawConfig) {
+  const log = (message) => {
+    // 桌面端把 stderr 收进自己的日志；不依赖 ctx.logger 这个未承诺的字段。
+    try {
+      ctx.logger?.info?.(message);
+    } catch {
+      /* logger 不可用就退回 stderr */
+    }
+    process.stderr.write(`[task-notify] ${message}\n`);
+  };
+
+  /**
+   * 每次都重新读配置，而不是在 apply 时快照成常量。
+   *
+   * 字段不是 volatile，所以设置页写入后不会原地改变已加载的配置对象；
+   * 但每次读 `rawConfig` 仍然有意义：DSH 在 reconcile 时会更新这一层，
+   * 而「读的那一刻取值」总比「加载时取一次」更接近用户刚保存的内容。
+   *
+   * 真正让改动生效的是 DSH 的 reconcile：普通字段会重启插件，`apply`
+   * 拿到新的 config 重新挂载。这一层不需要自己缓存。
+   */
+  const currentConfig = () => normalizeConfig(resolveConfig(rawConfig));
+
+  {
+    const config = currentConfig();
+    if (!config.enabled) {
+      log('已禁用（enabled: false），不发送任何通知');
+    } else {
+      const ready = readyChannels(config);
+      if (ready.length === 0) {
+        log('未配置任何可用渠道；插件已激活但不发送通知。请在设置里填写企业微信 / 飞书 / 钉钉的 Webhook。');
+      } else {
+        log(`已启用，可用渠道：${ready.join('、')}`);
+      }
+    }
+  }
+
+  /** 每个会话的回合开始时刻与 turn 号，用于算耗时。 */
+  const turnStarts = new Map();
+  /** 已发送过的事件指纹，避免同一回合重复推送。 */
+  const delivered = new Set();
+
+  const modelLabelOf = (session) => {
+    try {
+      const selection = session?.requestHeader?.()?.config;
+      if (selection?.provider && selection?.model) return `${selection.provider}/${selection.model}`;
+    } catch {
+      /* 调用方折叠失败就退回空串 */
+    }
+    return '';
+  };
+
+  /** 把一条已渲染的消息发到当前所有可用渠道。 */
+  const deliver = async (rendered) => {
+    const config = currentConfig();
+    if (!config.enabled) return [];
+    const ready = readyChannels(config);
+    if (ready.length === 0) return [];
+
+    const results = await Promise.all(
+      ready.map((kind) =>
+        sendToChannel(config.channels[kind], kind, rendered, {
+          timeoutMs: config.timeoutMs,
+          log,
+        }),
+      ),
+    );
+
+    for (const result of results) {
+      if (result.ok) log(`${result.channel} 通知已送达`);
+      else log(`${result.channel} 通知未送达：${result.detail ?? '未知原因'}`);
+    }
+    return results;
+  };
+
+  const dispatch = async ({ session, events, reasonKind, durationMs, turn }) => {
+    const config = currentConfig();
+    const rendered = renderNotification({
+      reasonKind,
+      durationMs,
+      events,
+      // turn 由调用方显式传入。之前这里从 turnStarts 里再取一次，
+      // 而调用方在 dispatch 之前已经把它删了，于是恒为 undefined，
+      // 回合过滤失效 → 统计了整场会话的累计 token。
+      turn,
+      maxExcerptChars: config.maxExcerptChars,
+      modelLabel: modelLabelOf(session),
+    });
+    await deliver(rendered);
+  };
+
+  // 事件订阅：整个插件唯一的外部挂载点。
+  const dispose = ctx.on('session/event', (session, event) => {
+    if (event?.type === 'turn/start') {
+      turnStarts.set(session?.id, { at: Date.now(), turn: event?.data?.turn });
+      return;
+    }
+
+    if (event?.type !== 'turn/end') return;
+
+    // 每个事件都读最新配置，设置卡一改即生效。
+    const config = currentConfig();
+    if (!config.enabled) return;
+
+    const depth = session?.header?.delegationDepth ?? 0;
+    if (!config.notifySubagents && depth > 0) return;
+
+    const reasonKind = event?.data?.reason?.kind;
+    if (!config.reasons.includes(reasonKind)) return;
+
+    const key = `${session?.id}\u0000${event?.data?.turn ?? ''}\u0000${reasonKind}`;
+    if (delivered.has(key)) return;
+    delivered.add(key);
+    // 上限保护：长会话不无限增长。
+    if (delivered.size > 512) {
+      const oldest = delivered.values().next().value;
+      delivered.delete(oldest);
+    }
+
+    const started = turnStarts.get(session?.id);
+    const durationMs = started?.at ? Date.now() - started.at : Number.NaN;
+    // turn 号优先取 turn/start 记下的那个；没有就退回 turn/end 自带的值，
+    // 保证「只统计本轮」这条过滤永远有值可用。
+    const turn = started?.turn ?? event?.data?.turn;
+    turnStarts.delete(session?.id);
+
+    // 读本会话的完整事件日志。这是整个插件最容易出错的一处：
+    //   · `collectEvents()` 是我想当然写的方法，Session 上根本不存在，
+    //     之前因此恒返回空数组，通知里的概要与 token 全是「未提供」。
+    //   · 真实 API 是 `snapshotEvents(fromSeq?, toSeqExclusive?)`，返回
+    //     只读事件数组（旧 → 新）。
+    //   · 老版本 DSH（0.1.0/0.1.1）只有 `events` getter，所以两条都试。
+    // 读日志失败按「空日志」处理：内容降级可以，把异常抛给 harness 不行。
+    const events = sessionEvents(session);
+
+    // fire-and-forget
+    void dispatch({ session, events, reasonKind, durationMs, turn });
+  });
+
+  /**
+   * 设置页通过这三条同源路由读写配置、发测试通知。
+   *
+   * 为什么用 HTTP 而不是 configForms 的 scope：our-free-model 用的就是这套
+   * （`/api/our-free-model/*`），路由由同一个 host 进程提供，不依赖客户端
+   * 是否绑定到 scope。代价是保存时要自己调 configEditor。
+   *
+   * 三条路由都用**精确路径**，不用前缀：web server 按最长前缀匹配，一个
+   * 覆盖 `/api/task-notify` 的前缀会把它下面所有路径（含未来的）一次性吃掉，
+   * 排查起来比多写两行还贵。
+   */
+  const API_PREFIX = '/api/task-notify';
+  const sendTest = async () => {
+    return await deliver({
+      title: '任务通知测试',
+      body: [
+        '**✅ 这是一条测试通知**',
+        '',
+        '**📋 任务概要**',
+        '> 收到这条消息，说明渠道配置正确。',
+        '',
+        '**⏱️ 耗时**',
+        '> 3分12秒',
+        '',
+        '**🔢 token 消耗**',
+        '> 输入 12,340　输出 2,891',
+        '> 合计 **15,231**',
+      ].join('\n'),
+    });
+  };
+
+  /**
+   * 把一个 { path, value } 写回配置。
+   *
+   * path 形如 `['channels','wecom','webhook']`。写入走 configEditor，
+   * 它保留文件其余内容、校验候选值、并与其他配置改动串行化。
+   *
+   * `current` 已经是 configEditor 自己 `structuredClone` 过的普通对象，
+   * 这里直接改它再返回即可。**不要**再克隆一次：这一层多一次克隆没有任何
+   * 收益，而一旦将来有人给 Config 加回 volatile 字段，它就会变成新的
+   * DataCloneError 来源——那正是之前「勾选框点不动」的根因。
+   */
+  const writeSetting = async (path, value) => {
+    if (!Array.isArray(path) || path.length === 0) {
+      throw new Error('path 必须是非空数组');
+    }
+    const entry = ctx.fiber?.entry;
+    const editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined;
+    if (!entry || !editor || typeof editor.edit !== 'function') {
+      throw new Error('当前 profile 无法保存配置（找不到 configEditor）');
+    }
+
+    await editor.edit(entry, (current) => {
+      const next = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+      // 逐层建对象，最后落值。
+      let cursor = next;
+      for (let index = 0; index < path.length - 1; index += 1) {
+        const key = path[index];
+        if (!cursor[key] || typeof cursor[key] !== 'object' || Array.isArray(cursor[key])) {
+          cursor[key] = {};
+        }
+        cursor = cursor[key];
+      }
+      cursor[path[path.length - 1]] = value;
+      return next;
+    });
+
+    return currentConfig();
+  };
+
+  const readBody = async (request) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const text = Buffer.concat(chunks).toString('utf8');
+    if (text.trim() === '') return {};
+    return JSON.parse(text);
+  };
+
+  const json = (response, status, payload) => {
+    response.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    response.end(JSON.stringify(payload));
+  };
+
+  // 用 ctx.get 而不是 ctx.webServer 直取：直取需要声明 `inject = ['webServer']`，
+  // 那会让插件在没有 web 服务的 profile 里停在 pending。
+  const server = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined;
+  if (server && typeof server.register === 'function') {
+    const registerRoute = (path, handler) => {
+      try {
+        ctx.effect?.(() =>
+          server.register({
+            kind: 'exact',
+            path,
+            handler: (request, response) => {
+              void (async () => {
+                try {
+                  await handler(request, response);
+                } catch (error) {
+                  json(response, 500, {
+                    error: error instanceof Error ? error.message : String(error),
+                  });
+                }
+              })();
+            },
+          }),
+        );
+      } catch (error) {
+        log(`路由 ${path} 注册失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+
+    // 读配置
+    registerRoute(`${API_PREFIX}/settings`, async (request, response) => {
+      json(response, 200, { settings: currentConfig() });
+    });
+
+    // 写一个字段
+    registerRoute(`${API_PREFIX}/settings`, async (request, response) => {
+      if (request.method !== 'POST') {
+        json(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const body = await readBody(request);
+      const settings = await writeSetting(body.path, body.value);
+      log(`设置已更新：${Array.isArray(body.path) ? body.path.join('.') : '?'} = ${
+        typeof body.value === 'string' ? (body.value === '' ? '(空)' : '(已填)') : body.value
+      }`);
+      json(response, 200, { ok: true, settings });
+    });
+
+    // 发送测试通知
+    registerRoute(`${API_PREFIX}/test`, async (request, response) => {
+      let results = [];
+      try {
+        results = await sendTest();
+      } catch (error) {
+        results = [
+          { ok: false, channel: 'host', detail: error instanceof Error ? error.message : String(error) },
+        ];
+      }
+      json(response, 200, { ok: results.every((entry) => entry.ok), results });
+    });
+  }
+
+  return {
+    dispose,
+    /** 返回当前可用渠道（宿主侧可读状态）。 */
+    async refresh() {
+      return readyChannels(currentConfig());
+    },
+    /** 发送一条测试通知，用于验证 Webhook 是否配通。 */
+    sendTest,
+  };
+}

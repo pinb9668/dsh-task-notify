@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "Task completion notifier",
+    "description": "After each turn ends, pushes a task summary, elapsed time and token usage to a WeCom, Feishu or DingTalk group bot. The WeChat channel keeps ServerChan and WxPusher credential slots.",
+    "detail": "docs/DETAIL.md"
+  },
+  "taskNotify": {
+    "title": "Task completion notifier"
+  }
+}

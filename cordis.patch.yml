@@ -1,0 +1,63 @@
+# @morgan9668/dsh-task-notify bundle patch.
+#
+# 一行 insert 即挂载 Host 半身。所有可调项都在下面这份 config 里，
+# 也可以由你自己的 profile / home 补丁层按 id `task-notify` 覆盖
+#（用户层优先级高于 bundle 层）。
+#
+# 渠道全部留空即为「未配置」：插件照常激活，但只在日志里说明没有可用渠道，
+# 不发送任何请求。填好任一渠道后，测试通知可在设置页点「发送测试」触发。
+
+- insert:
+    - id: task-notify
+      name: '@morgan9668/dsh-task-notify'
+      config:
+        # 总开关。false 时插件不发送任何通知。
+        enabled: true
+
+        # 只在这些回合结局下通知。
+        # completed / error / blocked / max-tokens / aborted
+        reasons:
+          - completed
+          - error
+          - blocked
+
+        # 子代理会话默认不通知，避免内部子任务刷屏。
+        notifySubagents: false
+
+        # 通知正文里回复摘要的最大字数（超出截断）。
+        maxExcerptChars: 400
+
+        # 单次 HTTP 请求超时（毫秒）。
+        timeoutMs: 8000
+
+        # ── 渠道配置 ────────────────────────────────────────────────
+        # 四个渠道互相独立，可同时开启；留空表示未启用。
+
+        channels:
+          # 微信：预留。需要 Server酱 SendKey 或 WxPusher appToken。
+          # 本方案不内置自建服务号，个人主体无法注册服务号。
+          wechat:
+            enabled: false
+            # 预留字段：serverchanSendKey / wxpusherAppToken
+            serverchanSendKey: ''
+            wxpusherAppToken: ''
+
+          # 企业微信群机器人 Webhook。
+          # 群设置 → 群机器人 → 添加 → 复制 Webhook 地址
+          wecom:
+            enabled: false
+            webhook: ''
+
+          # 飞书群机器人 Webhook。可选签名校验密钥。
+          # 群设置 → 群机器人 → 添加 → 复制 Webhook
+          feishu:
+            enabled: false
+            webhook: ''
+            secret: ''
+
+          # 钉钉群机器人 Webhook。钉钉要求加签，secret 必填。
+          # 群设置 → 智能群助手 → 添加机器人 → 自定义 → 复制 Webhook
+          dingtalk:
+            enabled: false
+            webhook: ''
+            secret: ''

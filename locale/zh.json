@@ -1,0 +1,10 @@
+{
+  "meta": {
+    "title": "任务完成通知",
+    "description": "每个回合结束后，把任务概要、耗时与 token 消耗推送到企业微信 / 飞书 / 钉钉群机器人；微信通道预留 Server酱与 WxPusher 凭据位。",
+    "detail": "docs/DETAIL.md"
+  },
+  "taskNotify": {
+    "title": "任务完成通知"
+  }
+}
