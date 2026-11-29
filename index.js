@@ -14,7 +14,8 @@
 import z from '@deepseek-ai/schemastery';
 
 import { isChannelReady, sendToChannel } from './src/channels.js';
-import { renderNotification } from './src/render.js';
+import { renderNotification, statusBadge } from './src/render.js';
+import { createNoticeHub } from './src/notice-hub.js';
 
 /**
  * 不声明 inject。
@@ -25,6 +26,77 @@ import { renderNotification } from './src/render.js';
  */
 
 const DEFAULT_REASONS = ['completed', 'error', 'blocked'];
+
+/**
+ * DSH 内部通知（界面闪动）的取值边界。
+ *
+ * 这几个数字同时被三处读：Config 的校验范围、normalizeConfig 的收敛、
+ * 设置页输入框的 min/max 与提示文案。放在一处导出，避免哪天改了
+ * 校验却忘了改提示，出现「输入 61 次被拒绝但界面写着 60」这种事。
+ */
+export const IN_APP_MIN_FLASHES = 1;
+export const IN_APP_MAX_FLASHES = 60;
+export const IN_APP_MIN_SECONDS = 1;
+export const IN_APP_MAX_SECONDS = 80;
+export const DEFAULT_FLASH_FLASHES = 18;
+export const DEFAULT_FLASH_SECONDS = 6;
+export const DEFAULT_FLASH_COLOR = '#22c55e';
+
+/**
+ * 允许写进 CSS 的颜色形状。
+ *
+ * 只认十六进制和 rgb()/hsl() 函数式：这个值最终会作为
+ * `background-color` 落到浏览器里，正则里的字符集刻意排除了
+ * `;`、`{`、`}`、`url(`，所以拼不出第二段声明。
+ * 裸的单词（`green`、`transparent`）不做白名单——写错了不会报错，
+ * 只会静默不着色，那比直接回落到默认绿更难看懂。
+ */
+const COLOR_SHAPES = [
+  /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i,
+  /^(?:rgb|rgba|hsl|hsla)\(\s*[0-9.,%\s/+-]+\)$/i,
+];
+
+/** 把用户填的颜色收敛成可以安全交给 CSS 的字符串。 */
+export function normalizeColor(raw, fallback = DEFAULT_FLASH_COLOR) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (value === '') return fallback;
+  return COLOR_SHAPES.some((shape) => shape.test(value)) ? value.toLowerCase() : fallback;
+}
+
+/** 数值收敛：非数字用默认值，越界夹到边界，而不是整块退回默认。 */
+const clampNumber = (value, min, max, fallback) => {
+  const numeric = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numeric)) return fallback;
+  return Math.min(max, Math.max(min, numeric));
+};
+
+/**
+ * 一次闪动（彩色相位 + 白色相位）占多少毫秒。
+ *
+ * 语义写死在这里：**闪动次数 = 明暗切换的完整周期数**，总时长按次数均分，
+ * 所以 6 秒 18 次 ≈ 每 333 毫秒一次（彩色约 167ms、白色约 167ms）。
+ * 设置页把这句话原样显示出来，用户不必猜。
+ */
+export function flashPeriodMs(durationSeconds, flashes) {
+  const seconds = clampNumber(durationSeconds, IN_APP_MIN_SECONDS, IN_APP_MAX_SECONDS, DEFAULT_FLASH_SECONDS);
+  const count = Math.round(clampNumber(flashes, IN_APP_MIN_FLASHES, IN_APP_MAX_FLASHES, DEFAULT_FLASH_FLASHES));
+  return Math.round((seconds * 1000) / count);
+}
+
+/** DSH 内部通知的配置收敛。 */
+export function normalizeInApp(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: source.enabled === true,
+    flashes: Math.round(
+      clampNumber(source.flashes, IN_APP_MIN_FLASHES, IN_APP_MAX_FLASHES, DEFAULT_FLASH_FLASHES),
+    ),
+    durationSeconds: Math.round(
+      clampNumber(source.durationSeconds, IN_APP_MIN_SECONDS, IN_APP_MAX_SECONDS, DEFAULT_FLASH_SECONDS),
+    ),
+    color: normalizeColor(source.color),
+  };
+}
 
 /**
  * 读会话的完整事件日志（按发生顺序，旧 → 新）。
@@ -69,6 +141,18 @@ export const Config = z.object({
   notifySubagents: z.boolean().default(false),
   maxExcerptChars: z.number().min(50).max(2000).default(400),
   timeoutMs: z.number().min(1000).max(30000).default(8000),
+  /**
+   * DSH 内部通知：回合结束时让整个界面闪一下，不必看手机。
+   * 与渠道开关完全独立——一条通知可以只闪屏、也可以只发群，还可以两边都有。
+   */
+  inApp: z.object({
+    enabled: z.boolean().default(false),
+    flashes: z.number().min(IN_APP_MIN_FLASHES).max(IN_APP_MAX_FLASHES).default(DEFAULT_FLASH_FLASHES),
+    durationSeconds: z.number().min(IN_APP_MIN_SECONDS).max(IN_APP_MAX_SECONDS).default(DEFAULT_FLASH_SECONDS),
+    // 这里不做正则校验：schemastery 的 pattern 会把用户正在输入的半截颜色
+    // 卡在保存那一步，而 normalizeColor 已经在读取时收敛过一次了。
+    color: z.string().default(DEFAULT_FLASH_COLOR),
+  }),
   channels: z.object({
     wechat: z.object({
       enabled: z.boolean().default(false),
@@ -122,6 +206,7 @@ export function normalizeConfig(raw) {
     timeoutMs: Number.isSafeInteger(config.timeoutMs) && config.timeoutMs > 0
       ? config.timeoutMs
       : 8000,
+    inApp: normalizeInApp(config.inApp),
     channels: {
       wechat: {
         enabled: channels.wechat?.enabled === true,
@@ -178,13 +263,16 @@ export function apply(ctx, rawConfig) {
   {
     const config = currentConfig();
     if (!config.enabled) {
-      log('已禁用（enabled: false），不发送任何通知');
+      log('已禁用（enabled: false），不发送任何通知，界面也不闪动');
     } else {
       const ready = readyChannels(config);
       if (ready.length === 0) {
         log('未配置任何可用渠道；插件已激活但不发送通知。请在设置里填写企业微信 / 飞书 / 钉钉的 Webhook。');
       } else {
         log(`已启用，可用渠道：${ready.join('、')}`);
+      }
+      if (config.inApp.enabled) {
+        log(`DSH 内部通知：开，${config.inApp.flashes} 次 / ${config.inApp.durationSeconds} 秒，颜色 ${config.inApp.color}`);
       }
     }
   }
@@ -193,6 +281,17 @@ export function apply(ctx, rawConfig) {
   const turnStarts = new Map();
   /** 已发送过的事件指纹，避免同一回合重复推送。 */
   const delivered = new Set();
+
+  /**
+   * 应用内通知的推送通道。
+   *
+   * 它和 webServer 的关系是单向的：hub 自己不需要服务器，只有路由把它接上；
+   * 没有 web 服务的 profile 里 hub 只是一个永远 size 为 0 的空对象，
+   * 广播变成空转，插件照常工作。
+   */
+  const hub = createNoticeHub({ log });
+  // 先挂 dispose 再挂路由：热重载时 cordis 按注册顺序回收，这条无论如何都会跑。
+  ctx.effect?.(() => () => hub.dispose());
 
   const modelLabelOf = (session) => {
     try {
@@ -240,7 +339,37 @@ export function apply(ctx, rawConfig) {
       maxExcerptChars: config.maxExcerptChars,
       modelLabel: modelLabelOf(session),
     });
+
+    // 先闪屏再发群：闪屏是本机的，不该等网络。deliver 里最长要等
+    // timeoutMs（默认 8 秒），排在它后面会让界面延迟到那时才闪，
+    // 而那时用户早就切走看别的了。
+    emitFlash({ reasonKind, title: rendered.title });
+
     await deliver(rendered);
+  };
+
+  /**
+   * 把一条闪动事件推给所有打开的页面。
+   *
+   * 返回送达的页面数：设置页的「预览到 N 个页面」直接用它，
+   * 一个页面都没连着时用户看到的是 0，而不是一个假装成功的提示。
+   */
+  const emitFlash = ({ reasonKind, title } = {}) => {
+    const config = currentConfig();
+    if (!config.enabled || !config.inApp.enabled) return 0;
+    const { flashes, durationSeconds, color } = config.inApp;
+    return hub.emit('flash', {
+      // 每个事件带自己的 id：页面据此去重，EventSource 断线重连可能重发
+      // 最后一段帧，没有 id 就会把同一次闪动重播一遍。
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      flashes,
+      durationSeconds,
+      color,
+      reasonKind: reasonKind ?? '',
+      title: typeof title === 'string' ? title : '',
+      badge: statusBadge(reasonKind),
+      at: Date.now(),
+    });
   };
 
   // 事件订阅：整个插件唯一的外部挂载点。
@@ -363,7 +492,11 @@ export function apply(ctx, rawConfig) {
 
   const readBody = async (request) => {
     const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
+    // 真实请求一定是可迭代的；这里放过不可迭代的调用方（测试、内部直接调用），
+    // 否则一个「没有 body 的 POST」会被当成 500 抛出去，掩盖真正的错误。
+    if (typeof request?.[Symbol.asyncIterator] === 'function') {
+      for await (const chunk of request) chunks.push(chunk);
+    }
     const text = Buffer.concat(chunks).toString('utf8');
     if (text.trim() === '') return {};
     return JSON.parse(text);
@@ -428,6 +561,43 @@ export function apply(ctx, rawConfig) {
       json(response, 200, { settings: currentConfig() });
     });
 
+    /**
+     * 应用内通知的事件流（SSE）。
+     *
+     * 这条路由不走 registerRoute：那个包装会把 handler 包进 async 并吞掉
+     * 返回值，而这里要的是「接管响应、一直开着」，交出去之后没有返回值
+     * 可言。它也不参与 try/catch 上报——流已经写出去了，再补一个 500 只会
+     * 在客户端留下半截帧。
+     */
+    try {
+      ctx.effect?.(() =>
+        server.register({
+          kind: 'exact',
+          path: `${API_PREFIX}/events`,
+          handler: (request, response) => {
+            if (request.method === 'OPTIONS') {
+              response.writeHead(204, {
+                allow: 'GET, HEAD, OPTIONS',
+                'cache-control': 'no-store',
+              });
+              response.end();
+              return;
+            }
+            if (request.method !== 'GET' && request.method !== 'HEAD') {
+              json(response, 405, { error: '只接受 GET' });
+              return;
+            }
+            hub.attach(request, response, {
+              settings: currentConfig().inApp,
+              viewers: hub.size + 1,
+            });
+          },
+        }),
+      );
+    } catch (error) {
+      log(`通知流路由注册失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+
     // 发送测试通知
     registerRoute(`${API_PREFIX}/test`, async (request, response) => {
       let results = [];
@@ -440,6 +610,43 @@ export function apply(ctx, rawConfig) {
       }
       json(response, 200, { ok: results.every((entry) => entry.ok), results });
     });
+
+    /**
+     * 闪一下给用户看：设置页调它验证「次数 / 时长 / 颜色」。
+     *
+     * 它和回合结束走的是同一个 emitFlash，所以预览看到的效果就是真实效果；
+     * 但它**不看** inApp.enabled —— 用户正站在设置页上点「预览」，
+     * 取消勾选之后还想看一眼再决定，拦下来只会让人以为按钮坏了。
+     * 送达 0 个页面时如实回报 0，不假装成功。
+     */
+    registerRoute(`${API_PREFIX}/flash`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        // 204 不能带正文：写了 body 的 204 会被某些代理当成协议错误。
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        json(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const body = await readBody(request);
+      const config = currentConfig();
+      // 预览允许带覆盖值：用户把次数从 18 拖到 40、还没保存就想看效果。
+      const preview = normalizeInApp({ ...config.inApp, ...(body?.inApp ?? {}), enabled: true });
+      const delivered = hub.emit('flash', {
+        id: `preview-${Date.now().toString(36)}`,
+        flashes: preview.flashes,
+        durationSeconds: preview.durationSeconds,
+        color: preview.color,
+        reasonKind: '',
+        title: '',
+        badge: '预览',
+        at: Date.now(),
+        preview: true,
+      });
+      json(response, 200, { ok: delivered > 0, viewers: delivered, settings: preview });
+    });
   }
 
   return {
@@ -450,5 +657,13 @@ export function apply(ctx, rawConfig) {
     },
     /** 发送一条测试通知，用于验证 Webhook 是否配通。 */
     sendTest,
+    /** 主动推送一条闪动事件（宿主侧可读状态：返回送达的页面数）。 */
+    flash() {
+      return emitFlash({ reasonKind: '', title: '' });
+    },
+    /** 当前有几个页面正连着通知流。 */
+    get viewers() {
+      return hub.size;
+    },
   };
 }
