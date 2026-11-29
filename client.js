@@ -259,18 +259,27 @@ window.__ModuleLoader__.load({
 
 /* ── DSH 内部通知 ──────────────────────────────────────────────── */
 
-/* 数值与颜色挤在一行里各占一半，窄侧栏下会自动折成两行。 */
-.tn-grid { display: flex; flex-wrap: wrap; gap: 10px; }
-.tn-grid > .tn-field { flex: 1 1 130px; min-width: 120px; margin-bottom: 0; }
-.tn-unit { display: flex; align-items: center; gap: 6px; }
-.tn-unit > .tn-input { flex: 1 1 auto; min-width: 0; }
-.tn-unit-text { font-size: 12px; opacity: .6; flex: none; }
+/* 三项配置并排一行：次数 / 时长 / 颜色。
+   每段自带标签与单位，靠 gap 分隔而不是各自的 margin——
+   否则三列之间会是一段一段的空白，凑不齐一条直线。
+   允许 wrap 只是窄侧栏下的兜底，正常宽度下它们始终在一行。 */
+.tn-controls {
+  display: flex; align-items: center; flex-wrap: wrap;
+  gap: 8px 18px; margin: 0 0 2px;
+}
+.tn-seg { display: flex; align-items: center; gap: 6px; flex: none; }
+.tn-seg > .tn-label {
+  display: inline-block; margin: 0; font-size: 12px; opacity: .72;
+  white-space: nowrap; flex: none;
+}
+/* 数字框只要放得下两位数的宽度，再宽就只是在挤颜色那一列。 */
+.tn-num { width: 56px; flex: none; text-align: center; padding: 6px 8px; }
+.tn-seg-text { font-size: 12px; opacity: .6; flex: none; }
 
-/* 颜色行：色板 + 文本框 + 色块，三者始终在同一行。 */
-.tn-color-row { display: flex; align-items: center; gap: 8px; }
+/* 颜色一格：色板 + 手填值，宽度固定，保证和左边两段一条基线。 */
 .tn-swatch {
-  width: 30px; height: 30px; flex: none; padding: 0; cursor: pointer;
-  border-radius: 6px; overflow: hidden; background: none;
+  width: 26px; height: 26px; flex: none; padding: 0; cursor: pointer;
+  border-radius: 5px; overflow: hidden; background: none;
   border: 1px solid var(--dsh-border, rgba(128,128,128,.3));
 }
 /* 原生取色器在 Safari/Chromium 里有内边距与圆角，抹平它才能和文本框等高。 */
@@ -278,20 +287,19 @@ window.__ModuleLoader__.load({
   width: 150%; height: 150%; margin: -25%; padding: 0; border: none;
   cursor: pointer; background: none;
 }
-.tn-color-code { flex: 1 1 auto; min-width: 0; }
-.tn-color-dot {
-  width: 10px; height: 10px; flex: none; border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, .18);
-}
+.tn-color-code { width: 104px; flex: none; padding: 6px 8px; }
 
 /* 预览按钮用次级样式，避免和「发送测试」抢注意力。 */
 .tn-btn-ghost {
-  padding: 7px 14px; font-size: 12.5px; font-family: inherit; color: inherit;
+  padding: 5px 12px; font-size: 12.5px; font-family: inherit; color: inherit;
   background: transparent; border-radius: 6px; cursor: pointer; flex: none;
   white-space: nowrap; border: 1px solid var(--dsh-border, rgba(128,128,128,.35));
 }
 .tn-btn-ghost:hover { background: rgba(128, 128, 128, .1); }
 .tn-btn-ghost:disabled { opacity: .55; cursor: default; }
+
+/* 开关行右侧的小状态字：跟按钮同高，不额外占一行。 */
+.tn-inline-status { font-size: 12px; white-space: nowrap; flex: none; margin: 0; }
 
 /* ── 闪动覆层 ──────────────────────────────────────────────────── */
 
@@ -447,12 +455,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 数字输入：失焦或回车才提交，与文本框行为一致。
+     * 数字输入：标签在左、框在右，整段并排塞进一行。
      *
-     * 不在每个按键上提交——用户从 18 改到 40 会路过 1、4，中间那些值
-     * 每一个都触发一次写盘 + 插件 reconcile，等于让整台机器跟着手抖。
+     * 失焦或回车才提交，与文本框行为一致。不在每个按键上提交——用户从
+     * 18 改到 40 会路过 1、4，中间每个值都触发一次写盘 + 插件 reconcile，
+     * 等于让整台机器跟着手抖。
      */
-    function NumberField({ label, value, min, max, suffix, unitText, onCommit, disabled }) {
+    function NumberField({ label, value, min, max, unitText, onCommit, disabled }) {
       const [draft, setDraft] = useState(String(value ?? ''))
       useEffect(() => {
         setDraft(String(value ?? ''))
@@ -472,32 +481,31 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { className: 'tn-field' },
+        { className: 'tn-seg' },
         h('span', { className: 'tn-label' }, label),
-        h(
-          'div',
-          { className: 'tn-unit' },
-          h('input', {
-            className: 'tn-input',
-            type: 'number',
-            inputMode: 'numeric',
-            min,
-            max,
-            value: draft,
-            disabled,
-            onChange: event => setDraft(event.target.value),
-            onBlur: commit,
-            onKeyDown: event => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            },
-          }),
-          h('span', { className: 'tn-unit-text' }, unitText ?? `${min}–${max}${suffix ?? ''}`),
-        ),
+        h('input', {
+          className: 'tn-input tn-num',
+          type: 'number',
+          inputMode: 'numeric',
+          min,
+          max,
+          value: draft,
+          disabled,
+          'aria-label': label,
+          onChange: event => setDraft(event.target.value),
+          onBlur: commit,
+          onKeyDown: event => {
+            if (event.key === 'Enter') event.currentTarget.blur()
+          },
+        }),
+        // 单位写死在这里、范围收进 title：一行里放不下「次（1–60）」这种长后缀，
+        // 但悬停能看到完整边界，范围信息不算丢。
+        h('span', { className: 'tn-seg-text', title: `${min}–${max}` }, unitText),
       )
     }
 
     /**
-     * 颜色：原生色板 + 手填色值，两条路都要能走通。
+     * 颜色：原生色板 + 手填色值，并排一行。
      *
      * 色板只认取色器自己的格式，所以 `rgb(...)` 这类手填值会先折算成
      * 十六进制再喂给它；而文本框保留用户原样输入，存下去的是校验过的原文。
@@ -519,45 +527,35 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { className: 'tn-field' },
-        h('span', { className: 'tn-label' }, '闪动颜色'),
+        { className: 'tn-seg' },
+        h('span', { className: 'tn-label' }, '颜色'),
         h(
-          'div',
-          { className: 'tn-color-row' },
-          h(
-            'label',
-            { className: 'tn-swatch', title: '点开取色器' },
-            h('input', {
-              type: 'color',
-              value: toHexForPicker(shown),
-              disabled,
-              'aria-label': '闪动颜色',
-              onChange: event => commit(event.target.value),
-            }),
-          ),
+          'label',
+          { className: 'tn-swatch', title: '点开取色器' },
           h('input', {
-            className: 'tn-input tn-color-code',
-            value: draft,
+            type: 'color',
+            value: toHexForPicker(shown),
             disabled,
-            spellCheck: false,
-            placeholder: '#22c55e 或 rgb(34,197,94)',
-            'aria-invalid': valid ? undefined : 'true',
-            onChange: event => setDraft(event.target.value),
-            onBlur: () => commit(draft),
-            onKeyDown: event => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            },
-          }),
-          h('span', {
-            className: 'tn-color-dot',
-            style: { background: valid ? shown : 'transparent' },
-            'aria-hidden': 'true',
+            'aria-label': '闪动颜色',
+            onChange: event => commit(event.target.value),
           }),
         ),
-        valid
-          ? null
-          : h('p', { className: 'tn-hint', style: { marginBottom: 0 } },
-              '认不出的颜色，保存时会回落到 #22c55e。支持 #rgb / #rrggbb / rgb() / hsl()。'),
+        h('input', {
+          className: 'tn-input tn-color-code',
+          value: draft,
+          disabled,
+          spellCheck: false,
+          placeholder: '#22c55e',
+          'aria-label': '闪动颜色色值',
+          'aria-invalid': valid ? undefined : 'true',
+          // 认不出时描红边框：一行里没地方放一行错误文案，边框是最省的提示。
+          style: valid ? undefined : { borderColor: 'var(--dsw-alias-state-error-primary, #d64545)' },
+          onChange: event => setDraft(event.target.value),
+          onBlur: () => commit(draft),
+          onKeyDown: event => {
+            if (event.key === 'Enter') event.currentTarget.blur()
+          },
+        }),
       )
     }
 
@@ -695,18 +693,21 @@ window.__ModuleLoader__.load({
       const inAppPeriod = Math.max(16, Math.round((inAppSeconds * 1000) / inAppFlashes))
 
       /**
-       * DSH 内部通知那块卡片。
+       * DSH 内部通知那块卡片，压到最小高度。
        *
-       * 「子代理」开关放在这里也有理由：闪屏是整台机器的，子代理回合结束时
-       * 闪一下比发一条群消息更合适，两者用同一个「要不要理会子代理」的开关，
-       * 而不是再给闪屏单独发明一个。
+       * 结构从上到下只有三行：
+       *   1. 标题 + 已开启徽标
+       *   2. 一句话说明（压缩成一行）
+       *   3. 勾选 + 右侧「闪一下试试」+ 右侧状态字
+       *   4. 次数 / 时长 / 颜色 三项并排一行
+       * 换算说明只留最短的一句，放在最底下，不占额外段落。
        */
       const inAppBlock = h(
         'div',
         { className: 'tn-block' },
         h(
           'div',
-          { className: 'tn-head' },
+          { className: 'tn-head', style: { marginBottom: 0 } },
           h('span', { className: 'tn-name' }, 'DSH 内部通知'),
           h(
             'span',
@@ -714,71 +715,63 @@ window.__ModuleLoader__.load({
             inAppEnabled ? '已开启' : '未开启',
           ),
         ),
+        // 说明与控件之间几乎不留白：这段文字是解释，不是内容。
         h(
           'p',
-          { className: 'tn-hint' },
-          '回合结束时不看手机也能知道：整个程序背景在白色与所选颜色之间闪动。'
-            + '与上面的群机器人完全独立，不需要填任何 Webhook。',
+          { className: 'tn-hint', style: { margin: '2px 0 8px' } },
+          '回合结束时整个程序背景闪动，与群机器人独立、无需 Webhook。',
         ),
-        h(Toggle, {
-          label: '启用 DSH 内部通知（背景闪动）',
-          checked: inAppEnabled,
-          disabled: saving,
-          onChange: value => setPath(['inApp', 'enabled'], value),
-        }),
+        // 勾选在左，预览按钮贴右——省掉单独一行。
         h(
           'div',
-          { className: 'tn-grid' },
-          h(NumberField, {
-            label: '闪动次数',
-            value: inAppFlashes,
-            min: LIMITS.flashes.min,
-            max: LIMITS.flashes.max,
-            unitText: `次（${LIMITS.flashes.min}–${LIMITS.flashes.max}）`,
+          { className: 'tn-row-split', style: { marginBottom: 10 } },
+          h(Toggle, {
+            label: '启用 DSH 内部通知',
+            checked: inAppEnabled,
             disabled: saving,
-            onCommit: value => setPath(['inApp', 'flashes'], value),
+            onChange: value => setPath(['inApp', 'enabled'], value),
           }),
-          h(NumberField, {
-            label: '闪动时长',
-            value: inAppSeconds,
-            min: LIMITS.seconds.min,
-            max: LIMITS.seconds.max,
-            unitText: `秒（${LIMITS.seconds.min}–${LIMITS.seconds.max}）`,
-            disabled: saving,
-            onCommit: value => setPath(['inApp', 'durationSeconds'], value),
-          }),
-        ),
-        h(ColorField, {
-          value: normalizeColor(inApp.color),
-          disabled: saving,
-          onCommit: value => setPath(['inApp', 'color'], value),
-        }),
-        // 把「次数 × 时长」换算成人能验证的一句话：不然用户永远不知道
-        // 「6 秒 18 次」合到一起是快还是慢。
-        h(
-          'p',
-          { className: 'tn-hint' },
-          `合计 ${inAppSeconds} 秒内闪 ${inAppFlashes} 次，每 ${inAppPeriod} 毫秒一个明暗周期`
-            + `（彩色约 ${Math.max(1, Math.round(inAppPeriod / 2))} 毫秒、白色约 ${Math.max(1, Math.round(inAppPeriod / 2))} 毫秒）。`
-            + '次数越多、时长越短，看起来越快。',
-        ),
-        h(
-          'div',
-          { className: 'tn-row-split' },
           h(
             'button',
             { className: 'tn-btn-ghost', onClick: runPreview, disabled: previewing },
             previewing ? '闪动中…' : '闪一下试试',
           ),
-          previewMsg !== '' &&
-            h(
-              'span',
-              {
-                className: `tn-status${previewMsg.startsWith('已发送') ? ' tn-ok' : ' tn-warn'}`,
-                style: { marginTop: 0 },
-              },
-              previewMsg,
-            ),
+        ),
+        // 三项并排一行。
+        h(
+          'div',
+          { className: 'tn-controls' },
+          h(NumberField, {
+            label: '次数',
+            value: inAppFlashes,
+            min: LIMITS.flashes.min,
+            max: LIMITS.flashes.max,
+            unitText: '次',
+            disabled: saving,
+            onCommit: value => setPath(['inApp', 'flashes'], value),
+          }),
+          h(NumberField, {
+            label: '时长',
+            value: inAppSeconds,
+            min: LIMITS.seconds.min,
+            max: LIMITS.seconds.max,
+            unitText: '秒',
+            disabled: saving,
+            onCommit: value => setPath(['inApp', 'durationSeconds'], value),
+          }),
+          h(ColorField, {
+            value: normalizeColor(inApp.color),
+            disabled: saving,
+            onCommit: value => setPath(['inApp', 'color'], value),
+          }),
+        ),
+        // 预览结果与换算说明共用最后一行：有结果就先说结果。
+        h(
+          'p',
+          { className: 'tn-hint', style: { margin: '6px 0 0' } },
+          previewMsg !== ''
+            ? previewMsg
+            : `${inAppSeconds} 秒内 ${inAppFlashes} 次，每次约 ${inAppPeriod} 毫秒`,
         ),
       )
 

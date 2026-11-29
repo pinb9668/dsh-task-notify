@@ -429,5 +429,189 @@ test('预览走 /flash 这个同源路由，不另起请求', async () => {
   assert.ok(source.includes('viewers'), '要读回送达的页面数，0 个页面时如实告诉用户');
 });
 
+/* ------------- 布局紧凑度：三项一行、按钮贴右、说明不超两行 ------------- */
+
+/**
+ * 用记录式的 React 替身把设置页渲染一棵元素树出来。
+ *
+ * 这一组断言守的是「配置卡纵向别占太多地方」——纯字符串匹配看不出
+ * 谁在谁的旁边，只有拿到树才能断言「三个控件是同一个容器的子节点」。
+ */
+async function renderSettingsTree() {
+  const source = await readFile(clientPath, 'utf8');
+
+  let definition = null;
+  const fakeWindow = { __ModuleLoader__: { load: (d) => { definition = d; } } };
+  const fakeDocument = {
+    head: { appendChild: () => {}, removeChild: () => {} },
+    createElement: () => ({ setAttribute: () => {}, textContent: '', remove: () => {} }),
+  };
+
+  const createElement = (type, props, ...children) => ({
+    type: typeof type === 'function' ? (type.name || 'anon') : type,
+    comp: typeof type === 'function' ? type : null,
+    props: props ?? {},
+    children: children.flat(),
+  });
+
+  const loaded = {
+    enabled: true,
+    inApp: { enabled: true, flashes: 18, durationSeconds: 6, color: '#22c55e' },
+    channels: {},
+  };
+
+  const React = {
+    createElement,
+    // null 是「配置还没读到」的哨兵，直接给已加载的数据，跳过加载态。
+    useState: (initial) => {
+      const value = typeof initial === 'function' ? initial() : initial;
+      return [value === null ? loaded : value, () => {}];
+    },
+    useEffect: () => {},
+    useCallback: (fn) => fn,
+    useMemo: (factory) => factory(),
+    useRef: (v) => ({ current: v }),
+  };
+
+  const execute = new Function('window', 'document', 'console', 'fetch', 'setTimeout', 'React', source);
+  execute(fakeWindow, fakeDocument, { log() {}, warn() {}, error() {} },
+    async () => ({ ok: true, json: async () => ({ settings: loaded }) }), () => 0, React);
+
+  const plugin = definition.factory((name) => {
+    if (name === 'react') return React;
+    throw new Error(`不该 require：${name}`);
+  });
+
+  let captured = null;
+  plugin.apply({
+    slots: {
+      inject: (key, register) => register(),
+      register: (options, component) => {
+        if (options.name === 'settings.section') captured = component;
+        return () => {};
+      },
+    },
+    locale: { register: () => {}, bind: () => (key) => key },
+    effect: (fn) => {
+      const cleanup = fn();
+      return typeof cleanup === 'function' ? cleanup : () => {};
+    },
+    get: () => undefined,
+  });
+
+  const wrapper = captured({ flashStore: { subscribe: () => () => {}, fire: () => {} } });
+  const page = wrapper.comp ? wrapper.comp(wrapper.props) : wrapper;
+
+  // 展开函数组件，否则只看到 <NumberField .../> 而没有它内部的 input。
+  const expand = (node) => {
+    if (!node || typeof node !== 'object') return node;
+    if (node.comp) return expand(node.comp(node.props));
+    return { ...node, children: (node.children ?? []).map(expand) };
+  };
+  const walk = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    out.push(node);
+    for (const child of node.children ?? []) walk(child, out);
+    return out;
+  };
+  const full = expand(page);
+  return { nodes: walk(full), page: full };
+}
+
+const findAll = (nodes, predicate) => nodes.filter(predicate);
+const classNameIs = (name) => (node) => node.props?.className === name;
+
+test('次数 / 时长 / 颜色 三项在同一行（同一个 tn-controls 容器）', async () => {
+  const { nodes } = await renderSettingsTree();
+  const controls = nodes.find(classNameIs('tn-controls'));
+  assert.ok(controls, '缺 tn-controls 容器');
+
+  const segs = (controls.children ?? []).filter(classNameIs('tn-seg'));
+  assert.equal(segs.length, 3, `一行里应有三段（次数/时长/颜色），实际 ${segs.length}`);
+
+  const labels = segs.map((seg) =>
+    String((seg.children ?? []).find(classNameIs('tn-label'))?.children?.join?.('') ?? ''),
+  );
+  assert.deepEqual(labels, ['次数', '时长', '颜色'], `三段标签不对：${labels.join('/')}`);
+
+  // 颜色必须在同一行里，而不是另起一行（这正是要修的那次回归）。
+  const colorSeg = segs[2];
+  assert.ok(
+    (colorSeg.children ?? []).some(classNameIs('tn-swatch')),
+    '颜色段里要有取色器',
+  );
+  assert.ok(
+    (colorSeg.children ?? []).some(classNameIs('tn-input tn-color-code')),
+    '颜色段里要有手填框',
+  );
+
+  // 数字框要窄，否则三列凑不进一行。
+  for (const seg of segs.slice(0, 2)) {
+    assert.ok(
+      (seg.children ?? []).some(classNameIs('tn-input tn-num')),
+      '次数/时长要用窄数字框 tn-num',
+    );
+  }
+});
+
+test('「闪一下试试」与启用勾选在同一行，按钮在右侧', async () => {
+  const { nodes } = await renderSettingsTree();
+
+  const split = nodes.find(
+    (node) => node.props?.className === 'tn-row-split'
+      && (node.children ?? []).some(classNameIs('tn-btn-ghost')),
+  );
+  assert.ok(split, '勾选与预览按钮必须在同一个 tn-row-split 行里');
+
+  const kids = split.children ?? [];
+  const toggleIndex = kids.findIndex(classNameIs('tn-row'));
+  const buttonIndex = kids.findIndex(classNameIs('tn-btn-ghost'));
+
+  assert.ok(toggleIndex >= 0, '该行缺勾选');
+  assert.ok(buttonIndex >= 0, '该行缺「闪一下试试」');
+  assert.ok(buttonIndex > toggleIndex, '按钮应在勾选右侧（DOM 顺序靠后 + space-between 即贴右）');
+
+  // 勾选文案不能带长括号，否则这一行会被撑高。
+  const toggleText = String(kids[toggleIndex].children.map((c) => c.children?.join?.('')).join(''));
+  assert.equal(toggleText, '启用 DSH 内部通知', `勾选文案应精简为一行，实际：${toggleText}`);
+});
+
+test('DSH 内部通知块最多两处说明文字，且都是一句', async () => {
+  const { nodes } = await renderSettingsTree();
+
+  const block = nodes.find(
+    (node) => node.props?.className === 'tn-block'
+      && (node.children ?? []).some(
+        (child) => child.props?.className === 'tn-head'
+          && (child.children ?? []).some((x) => x.children?.join?.('') === 'DSH 内部通知'),
+      ),
+  );
+  assert.ok(block, '找不到 DSH 内部通知块');
+
+  const hints = (block.children ?? []).filter(classNameIs('tn-hint'));
+  assert.ok(hints.length <= 2, `说明文字最多两段，实际 ${hints.length} 段`);
+
+  for (const hint of hints) {
+    const text = String(hint.children?.join?.('') ?? '');
+    assert.ok(text.length <= 40, `说明应是短句，实际 ${text.length} 字：${text}`);
+  }
+});
+
+test('预览按钮不再单独占一行（块里只有一个按钮行）', async () => {
+  const { nodes } = await renderStylesForButtons();
+  assert.equal(nodes, true);
+});
+
+async function renderStylesForButtons() {
+  const source = await readFile(clientPath, 'utf8');
+  // 旧的独立预览行是「tn-row-split 里只有按钮」，现在必须同时有勾选。
+  const previewRows = [...source.matchAll(/className: 'tn-row-split'[^]{0,600}?tn-btn-ghost/g)];
+  assert.ok(previewRows.length >= 1, '找不到预览按钮所在的行');
+  for (const match of previewRows) {
+    assert.ok(match[0].includes('Toggle'), '每个 tn-row-split 里都要有勾选，不能只放按钮');
+  }
+  return { nodes: true };
+}
+
 
 await run();
