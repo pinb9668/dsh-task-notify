@@ -142,7 +142,8 @@ if (received.length > 0) {
   check('思考过程未外泄', () => assert.ok(!content.includes('思考过程不该外泄')));
 
   check('工具调用次数正确', () => {
-    assert.ok(content.includes('工具调用：2 次'), content);
+    // 带 🔧 图标的一行：明显区分于标题，又不抢占概要的位置。
+    assert.ok(content.includes('🔧 **工具调用** 2 次'), content);
   });
 
   check('耗时是真实差值（>=1 秒）', () => {

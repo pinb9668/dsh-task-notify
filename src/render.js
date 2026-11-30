@@ -169,7 +169,22 @@ export function renderNotification(input) {
   const tools = toolSummary(events, turn);
   const title = sessionTitle(events);
 
-  const lines = [`**${statusBadge(reasonKind)}**　${reasonLabel(reasonKind)}`, ''];
+  /**
+   * 排版规则（三处刻意为之，改之前先读这里）：
+   *
+   * 1. **不留空行。** 群消息的阅读成本主要在滚动，空行只是一种「高级感」，
+   *    却让一条三屏的消息变成五屏。区块之间靠加粗标题和引用块区分就够了。
+   * 2. **耗时贴在 token 标题行右侧。** 单独占一行（`**⏱️ 耗时**` + `> 3分12秒`）
+   *    要花两行去说一个词，而它和 token 一样属于「这次跑了多久 / 花了多少」
+   *    的计量信息，合在同一个标题行最自然。
+   * 3. **工具调用带 🔧 图标**，放在概要下面一行；它原本是裸文本，在一堆
+   *    标题里容易被当成正文漏看。
+   *
+   * 与 @morgan9668/dsh-llm-gateway 的 src/notify/render.js 保持逐字一致：
+   * 两个插件可能同时装在同一个 profile 里、往同一个群发消息，版式不一致
+   * 只会让人以为它们是两个不同的功能。
+   */
+  const lines = [`**${statusBadge(reasonKind)}**　${reasonLabel(reasonKind)}`];
 
   // 概要
   lines.push('**📋 任务概要**');
@@ -182,14 +197,11 @@ export function renderNotification(input) {
     lines.push('> 本轮没有文字回复');
   }
   if (tools.total > 0) {
-    lines.push('', `工具调用：${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
+    lines.push(`🔧 **工具调用** ${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
   }
 
-  // 耗时
-  lines.push('', '**⏱️ 耗时**', `> ${formatDuration(durationMs)}`);
-
-  // token
-  lines.push('', '**🔢 token 消耗**');
+  // 耗时不再单独占行：贴在 token 标题行右侧。
+  lines.push(`**⏱️ 耗时** ${formatDuration(durationMs)}　**🔢 token 消耗**`);
   if (!usage.available) {
     lines.push('> 本轮未提供用量数据');
   } else {
