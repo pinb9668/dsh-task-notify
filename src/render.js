@@ -137,6 +137,35 @@ export function toolSummary(events, turn) {
   return { total, top };
 }
 
+/**
+ * 本轮用到的技能。
+ *
+ * **只认一条来源**：`skill` 工具调用自己在 `arguments` 里写的 `name`。
+ * 那是模型显式加载某个技能时才产生的记录，能审计、能在日志里复查。
+ *
+ * 刻意不猜「这个工具大概属于哪个技能」：通知里写一句错的技能名，比不写更糟。
+ *
+ * 与 @morgan9668/dsh-llm-gateway 的 src/notify/render.js 逐字一致。
+ */
+export function skillNames(events, turn) {
+  const seen = new Set();
+  for (const event of events) {
+    if (event?.type !== 'tool/call') continue;
+    if (turn !== undefined && event?.data?.turn !== undefined && event.data.turn !== turn) continue;
+    if (event?.data?.name !== 'skill') continue;
+    const raw = event?.data?.arguments;
+    if (typeof raw !== 'string' || raw.trim() === '') continue;
+    try {
+      const parsed = JSON.parse(raw);
+      const name = parsed?.name;
+      if (typeof name === 'string' && name.trim() !== '') seen.add(name.trim());
+    } catch {
+      /* 参数写坏或截断：跳过这一条，不猜名字 */
+    }
+  }
+  return [...seen];
+}
+
 /** 从事件流里找最近的会话标题。 */
 export function sessionTitle(events, fallback = 'DeepSeek Harness 任务') {
   for (let i = events.length - 1; i >= 0; i--) {
@@ -167,6 +196,7 @@ export function renderNotification(input) {
   const usage = sumUsage(events, turn);
   const reply = lastReplyText(events, maxExcerptChars);
   const tools = toolSummary(events, turn);
+  const skills = skillNames(events, turn);
   const title = sessionTitle(events);
 
   /**
@@ -198,6 +228,11 @@ export function renderNotification(input) {
   }
   if (tools.total > 0) {
     lines.push(`🔧 **工具调用** ${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
+  }
+  // 技能紧跟在工具调用下面：两者回答同一个问题——这次用了什么。
+  // 一个都没用就整行不出现，不写「无」这种占位。
+  if (skills.length > 0) {
+    lines.push(`🧩 **技能** ${skills.join('、')}`);
   }
 
   // 耗时不再单独占行：贴在 token 标题行右侧。
