@@ -262,6 +262,7 @@ test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴�
   const toolbarBody = source.slice(toolbarIndex, inAppIndex);
 
   assert.ok(toolbarBody.includes("setPath(['enabled'], value)"), '「启用通知」应在顶栏里');
+  assert.ok(toolbarBody.includes("t('enableNotify')"), '「启用通知」文案应走 t()');
   // 「子代理会话也通知」已被「开启声音通知」取代。
   assert.ok(!toolbarBody.includes("setPath(['notifySubagents'], value)"), '「子代理」已移除');
   assert.ok(toolbarBody.includes("setPath(['sound', 'enabled'], value)"), '「开启声音通知」应在顶栏里');
@@ -290,12 +291,12 @@ test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴�
 
   // 声音的长说明挪进 title，勾选文案收成一行。
   assert.ok(
-    source.includes("label: '开启声音通知'"),
-    '勾选文案应为「开启声音通知」',
+    source.includes("t('enableSound')"),
+    '勾选文案应走 t(\'enableSound\')',
   );
   assert.ok(
-    source.includes('默认关——声音比视觉打扰强得多'),
-    '「默认关」的理由应保留在 title 里，不能直接删掉',
+    source.includes("t('enableSoundTip')"),
+    '「默认关」的理由应在词表里，不能直接删掉',
   );
 });
 
@@ -315,9 +316,9 @@ test('渠道顺序：稳定的四个在前，实验性的在后', async () => {
 
 test('新增渠道的标题都带「（实验功能）」后缀', async () => {
   const source = await readFile(clientPath, 'utf8');
-  for (const name of ['微信（实验功能）', '企业微信（实验功能）', 'Telegram（实验功能）',
-    'Slack（实验功能）', 'Discord（实验功能）', 'QQ 机器人（实验功能）', '邮件（SMTP）（实验功能）']) {
-    assert.ok(source.includes(`'${name}'`), `渠道标题应为「${name}」`);
+  // 文案已进词表：断言渠道名走 t() 且带实验后缀。
+  for (const key of ['chWechat', 'chWecom', 'chTelegram', 'chSlack', 'chDiscord', 'chQq', 'chEmail']) {
+    assert.ok(source.includes(`t('${key}') + t('expSuffix')`), `渠道 ${key} 应带实验后缀`);
   }
   // 稳定的三个不加后缀，避免让老用户以为它们不可靠。
   for (const name of ['飞书', '钉钉']) {
@@ -335,7 +336,7 @@ test('「点个 star 吧」用渐变而不是幽灵样式', async () => {
   // 断言「用渐变类的按钮数」与「star 按钮总数」一致，且没有别的按钮误用。
   const starUses = (source.match(/className: 'tn-btn-star'/g) ?? []).length;
   // 只数 JSX 里的按钮文案，不算注释里的说明文字。
-  const starLabels = (source.match(/'★ 点个 star 吧'/g) ?? []).length;
+  const starLabels = (source.match(/t\('star'\)/g) ?? []).length;
   assert.equal(starUses, starLabels, '每个 star 按钮都该用渐变类');
   assert.ok(starUses >= 1, '至少要有一个 star 按钮');
   // 其它按钮保持幽灵样式，不被这次改动静默改掉。
@@ -456,7 +457,8 @@ test('DSH 内部通知块紧跟在顶栏之后、渠道卡片之前，四项配�
   // 顶栏把「启用通知 / 子代理 / 发送测试」并成一行，内部通知块排在它后面。
   const toolbarIndex = source.indexOf("className: 'tn-toolbar'");
   const inAppUseIndex = source.indexOf('inAppBlock,');
-  const feishuIndex = source.indexOf("'飞书',");
+  // 渠道名已进词表，按 t('chFeishu') 定位。
+  const feishuIndex = source.indexOf("t('chFeishu')");
 
   assert.ok(toolbarIndex > 0, '找不到顶栏');
   assert.ok(inAppUseIndex > toolbarIndex, '内部通知块必须在顶栏之后');

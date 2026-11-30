@@ -1,6 +1,6 @@
 {
   "name": "@morgan9668/dsh-task-notify",
-  "version": "1.8.0",
+  "version": "1.9.1",
   "type": "module",
   "description": "任务完成通知：每个回合结束后，把任务概要、耗时与 token 消耗推送到飞书 / 钉钉 / 企业微信群机器人（微信通道预留）；新增 DSH 内部通知——整个程序背景按配置的次数、时长与颜色闪动。",
   "author": "chenzhao",
@@ -22,6 +22,7 @@
     "README.md",
     "LICENSE",
     "__tests__",
+    "icons",
     "icon.svg"
   ],
   "dsh": {
@@ -64,5 +65,6 @@
   "homepage": "https://github.com/pinb9668/dsh-task-notify#readme",
   "bugs": {
     "url": "https://github.com/pinb9668/dsh-task-notify/issues"
-  }
+  },
+  "icon": "icons/task-notify-128.png"
 }
