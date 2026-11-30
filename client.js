@@ -257,6 +257,18 @@ window.__ModuleLoader__.load({
 .tn-row-split { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
 .tn-row-split > .tn-row { margin-bottom: 0; flex: 1 1 auto; min-width: 0; }
 
+/* 顶栏：总开关 + 子代理 + 发送测试 三个轻量控件同一行。
+   勾选贴左、按钮贴右，中间的勾选跟着一起靠左排；
+   窄到放不下时 wrap，按钮仍留在最后一行不至被压扁。 */
+.tn-toolbar {
+  display: flex; align-items: center; flex-wrap: wrap;
+  gap: 10px 22px; margin: 0 0 10px;
+}
+.tn-toolbar > .tn-row { margin-bottom: 0; flex: none; }
+/* 按钮推到最右：auto 外边距比 space-between 稳——横排时它吃掉所有余量，
+   折行后也仍然是右对齐，不会忽然跑到中间去。 */
+.tn-toolbar > .tn-btn { margin-left: auto; }
+
 /* ── DSH 内部通知 ──────────────────────────────────────────────── */
 
 /* 三项配置并排一行：次数 / 时长 / 颜色。
@@ -414,10 +426,20 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function Toggle({ label, checked, onChange, disabled }) {
+    /**
+     * 勾选行。
+     *
+     * `title` 是给「说明太长、一行放不下」的场合用的：文案留在原地但收短，
+     * 完整解释挂在悬停上。挤进 toolbar 的开关都走这条路。
+     */
+    function Toggle({ label, checked, onChange, disabled, title }) {
       return h(
         'label',
-        { className: 'tn-row', style: { cursor: disabled ? 'default' : 'pointer' } },
+        {
+          className: 'tn-row',
+          title: title ?? undefined,
+          style: { cursor: disabled ? 'default' : 'pointer' },
+        },
         h('input', {
           type: 'checkbox',
           checked: checked === true,
@@ -824,25 +846,26 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        h(Toggle, {
-          label: '启用通知',
-          checked: settings.enabled !== false,
-          disabled: saving,
-          onChange: value => setPath(['enabled'], value),
-        }),
-
-        // ── DSH 内部通知 ────────────────────────────────────────────
-        // 位置就是红框那一块：紧接「启用通知」，在「子代理」行之前。
-        // 它和上面的群机器人开关是两条独立的腿：本机闪动不需要任何 Webhook。
-        inAppBlock,
-
-        // 「子代理」这一行左侧是开关、右侧是发送测试按钮。
+        // ── 顶栏：总开关 + 子代理 + 发送测试 ──────────────────────
+        // 三个轻量控件并在一行：总开关在左，子代理勾选居中，测试按钮贴右。
+        // 它们原本各占一行、中间还夹着整块 DSH 内部通知，读起来像「子代理」
+        // 属于下面那个块；合并到一行之后，层级关系才和实际一致——
+        // 这三个都是「全局」开关，不属于任何一个渠道卡片。
+        //
         // 按钮 white-space: nowrap + flex: none，四个字不折行、不被压窄。
         h(
           'div',
-          { className: 'tn-row-split' },
+          { className: 'tn-toolbar' },
           h(Toggle, {
-            label: '子代理会话也通知（默认关，避免刷屏）',
+            label: '启用通知',
+            checked: settings.enabled !== false,
+            disabled: saving,
+            onChange: value => setPath(['enabled'], value),
+          }),
+          h(Toggle, {
+            label: '子代理会话也通知',
+            // 长括号说明挪进 title：一行里放不下，也不该为它换行。
+            title: '默认关，避免子代理会话刷屏',
             checked: settings.notifySubagents === true,
             disabled: saving,
             onChange: value => setPath(['notifySubagents'], value),
@@ -853,6 +876,11 @@ window.__ModuleLoader__.load({
             testing ? '发送中…' : '发送测试',
           ),
         ),
+
+        // ── DSH 内部通知 ────────────────────────────────────────────
+        // 紧接顶栏，在渠道列表之前。它和上面的群机器人开关是两条独立的腿：
+        // 本机闪动不需要任何 Webhook。
+        inAppBlock,
 
         // 顺序按实际使用频率排：飞书、钉钉在前，企业微信与微信在后。
         channelBlock(

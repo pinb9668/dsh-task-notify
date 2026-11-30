@@ -225,10 +225,10 @@ test('客户端只与 /api/task-notify 通信，不写死别的前缀', async ()
 
 /* ------------------------- 布局：按钮不换行 ------------------------- */
 
-test('发送测试按钮与「子代理」开关同一行，靠右，文案不换行', async () => {
+test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴右且不折行', async () => {
   const source = await readFile(clientPath, 'utf8');
 
-  // 样式层：按钮不折行、不被 flex 压缩；所在行两端对齐。
+  // 样式层：按钮不折行、不被 flex 压缩；靠 auto 外边距推到最右。
   assert.ok(
     /\.tn-btn\s*\{[^}]*white-space:\s*nowrap/.test(source),
     'tn-btn 必须 white-space: nowrap，否则「发送测试」会被拆成两行',
@@ -238,24 +238,49 @@ test('发送测试按钮与「子代理」开关同一行，靠右，文案不�
     'tn-btn 必须 flex: none，否则会被 flex 容器压窄',
   );
   assert.ok(
-    /\.tn-row-split\s*\{[^}]*justify-content:\s*space-between/.test(source),
-    'tn-row-split 必须两端对齐（左开关、右按钮）',
+    /\.tn-toolbar\s*\{[^}]*display:\s*flex/.test(source),
+    '顶栏必须是 flex 行',
   );
   assert.ok(
-    /\.tn-row-split\s*>\s*\.tn-row\s*\{[^}]*margin-bottom:\s*0/.test(source),
-    '行内的 Toggle 必须去掉 margin-bottom，否则整行会偏',
+    /\.tn-toolbar\s*>\s*\.tn-btn\s*\{[^}]*margin-left:\s*auto/.test(source),
+    '按钮要用 margin-left: auto 推右；折行后仍贴右，不会跑到中间',
+  );
+  assert.ok(
+    /\.tn-toolbar\s*>\s*\.tn-row\s*\{[^}]*margin-bottom:\s*0/.test(source),
+    '行内 Toggle 必须去掉 margin-bottom，否则整行会偏',
   );
 
-  // 结构层：按钮与「子代理」开关是 tn-row-split 的两个子节点。
-  assert.ok(source.includes("className: 'tn-row-split'"), '要有 tn-row-split 容器');
-  assert.ok(!source.includes('tn-actionbar'), '不再需要独立的 tn-actionbar 行');
+  // 结构层：顶栏里同时装着两个勾选和那个按钮。
+  const toolbarIndex = source.indexOf("className: 'tn-toolbar'");
+  assert.ok(toolbarIndex > 0, '要有 tn-toolbar 容器');
+  // 从顶栏声明往后切到「DSH 内部通知」那块之前，就是它的 children 范围。
+  const inAppIndex = source.indexOf('inAppBlock,');
+  assert.ok(inAppIndex > toolbarIndex, '顶栏应在内部通知块之前');
+  const toolbarBody = source.slice(toolbarIndex, inAppIndex);
 
-  // 按钮必须出现在 notifySubagents 之后、渠道块之前。
-  const splitIndex = source.indexOf("className: 'tn-row-split'");
-  const subagentIndex = source.indexOf("['notifySubagents']");
-  const feishuIndex = source.indexOf("'飞书',");
-  assert.ok(splitIndex > 0 && subagentIndex > splitIndex, '子代理开关应在 tn-row-split 内');
-  assert.ok(feishuIndex > splitIndex, '按钮行应在渠道列表之前');
+  assert.ok(toolbarBody.includes("setPath(['enabled'], value)"), '「启用通知」应在顶栏里');
+  assert.ok(toolbarBody.includes("setPath(['notifySubagents'], value)"), '「子代理」应在顶栏里');
+  assert.ok(toolbarBody.includes('tn-btn'), '「发送测试」应在顶栏里');
+
+  // 顺序：启用通知 → 子代理 → 发送测试
+  const order = [
+    toolbarBody.indexOf("setPath(['enabled'], value)"),
+    toolbarBody.indexOf("setPath(['notifySubagents'], value)"),
+    toolbarBody.indexOf('tn-btn'),
+  ];
+  for (let i = 1; i < order.length; i += 1) {
+    assert.ok(order[i] > order[i - 1], '顺序应为 启用通知 → 子代理 → 发送测试');
+  }
+
+  // 子代理的长括号说明已挪进 title，勾选文案收成一行。
+  assert.ok(
+    source.includes("label: '子代理会话也通知'"),
+    '子代理文案应精简为「子代理会话也通知」',
+  );
+  assert.ok(
+    source.includes('默认关，避免子代理会话刷屏'),
+    '「默认关」的解释应保留在 title 里，不能直接删掉',
+  );
 });
 
 test('渠道顺序：飞书、钉钉在前，企业微信、微信在后', async () => {
@@ -342,16 +367,17 @@ test('尊重 prefers-reduced-motion：不闪，只留静态一层', async () => 
   );
 });
 
-test('设置页在「启用通知」之后、子代理行之前插入 DSH 内部通知块', async () => {
+test('DSH 内部通知块紧跟在顶栏之后、渠道卡片之前，四项配置齐全', async () => {
   const source = await readFile(clientPath, 'utf8');
 
-  const enableIndex = source.indexOf("setPath(['enabled'], value)");
+  // 顶栏把「启用通知 / 子代理 / 发送测试」并成一行，内部通知块排在它后面。
+  const toolbarIndex = source.indexOf("className: 'tn-toolbar'");
   const inAppUseIndex = source.indexOf('inAppBlock,');
-  const subagentIndex = source.indexOf("setPath(['notifySubagents'], value)");
+  const feishuIndex = source.indexOf("'飞书',");
 
-  assert.ok(enableIndex > 0, '找不到「启用通知」');
-  assert.ok(inAppUseIndex > enableIndex, '内部通知块必须在「启用通知」之后（红框位置）');
-  assert.ok(subagentIndex > inAppUseIndex, '内部通知块必须在子代理行之前');
+  assert.ok(toolbarIndex > 0, '找不到顶栏');
+  assert.ok(inAppUseIndex > toolbarIndex, '内部通知块必须在顶栏之后');
+  assert.ok(feishuIndex > inAppUseIndex, '内部通知块必须在渠道卡片之前');
 
   // 三个配置项都要有
   assert.ok(source.includes("setPath(['inApp', 'enabled'], value)"), '缺内部通知勾选');
