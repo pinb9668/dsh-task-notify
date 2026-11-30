@@ -370,7 +370,20 @@ test('非法数值回落到默认值', () => {
   const config = normalizeConfig({ maxExcerptChars: -5, timeoutMs: 0, reasons: [] });
   assert.equal(config.maxExcerptChars, 400);
   assert.equal(config.timeoutMs, 8000);
-  assert.deepEqual(config.reasons, ['completed', 'error', 'blocked']);
+  // max-tokens 现在也在默认名单里：被截断的任务「看起来完成了」，但答案
+  // 是半截的，正是最需要有人看一眼的情况。
+  assert.deepEqual(config.reasons, ['completed', 'error', 'blocked', 'max-tokens']);
+});
+
+test('max-tokens 在默认通知名单里', () => {
+  assert.ok(normalizeConfig({}).reasons.includes('max-tokens'), '输出被截断必须默认通知');
+});
+
+test('声音通知默认关闭，音量越界钳到边界', () => {
+  assert.deepEqual(normalizeConfig({}).sound, { enabled: false, volume: 0.5 });
+  assert.equal(normalizeConfig({ sound: { volume: 9 } }).sound.volume, 1);
+  assert.equal(normalizeConfig({ sound: { volume: 0 } }).sound.volume, 0.05, '音量下限不为 0：静音该用开关');
+  assert.equal(normalizeConfig({ sound: { enabled: true } }).sound.enabled, true);
 });
 
 test('webhook 前后空白被裁掉', () => {

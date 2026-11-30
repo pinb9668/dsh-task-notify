@@ -48,6 +48,9 @@ async function loadClient() {
   const fakeDocument = {
     head,
     createElement: () => ({ setAttribute: () => {}, textContent: '', remove: () => {} }),
+    // 声音通知在首次交互时解锁音频，会往 document 上挂 pointerdown/keydown。
+    addEventListener: () => {},
+    removeEventListener: () => {},
   };
 
   const fakeWindow = {
@@ -259,7 +262,9 @@ test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴�
   const toolbarBody = source.slice(toolbarIndex, inAppIndex);
 
   assert.ok(toolbarBody.includes("setPath(['enabled'], value)"), '「启用通知」应在顶栏里');
-  assert.ok(toolbarBody.includes("setPath(['notifySubagents'], value)"), '「子代理」应在顶栏里');
+  // 「子代理会话也通知」已被「开启声音通知」取代。
+  assert.ok(!toolbarBody.includes("setPath(['notifySubagents'], value)"), '「子代理」已移除');
+  assert.ok(toolbarBody.includes("setPath(['sound', 'enabled'], value)"), '「开启声音通知」应在顶栏里');
   assert.ok(toolbarBody.includes("setPath(['showSkills'], value)"), '「显示技能」应在顶栏里');
   assert.ok(toolbarBody.includes("setPath(['showPlugins'], value)"), '「显示插件」应在顶栏里');
   assert.ok(toolbarBody.includes('tn-btn'), '「发送测试」应在顶栏里');
@@ -276,21 +281,21 @@ test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴�
   // 顺序：启用通知 → 子代理 → 发送测试
   const order = [
     toolbarBody.indexOf("setPath(['enabled'], value)"),
-    toolbarBody.indexOf("setPath(['notifySubagents'], value)"),
+    toolbarBody.indexOf("setPath(['sound', 'enabled'], value)"),
     toolbarBody.indexOf('tn-btn'),
   ];
   for (let i = 1; i < order.length; i += 1) {
-    assert.ok(order[i] > order[i - 1], '顺序应为 启用通知 → 子代理 → 发送测试');
+    assert.ok(order[i] > order[i - 1], '顺序应为 启用通知 → 声音 → 显示技能/插件 → 发送测试');
   }
 
-  // 子代理的长括号说明已挪进 title，勾选文案收成一行。
+  // 声音的长说明挪进 title，勾选文案收成一行。
   assert.ok(
-    source.includes("label: '子代理会话也通知'"),
-    '子代理文案应精简为「子代理会话也通知」',
+    source.includes("label: '开启声音通知'"),
+    '勾选文案应为「开启声音通知」',
   );
   assert.ok(
-    source.includes('默认关，避免子代理会话刷屏'),
-    '「默认关」的解释应保留在 title 里，不能直接删掉',
+    source.includes('默认关——声音比视觉打扰强得多'),
+    '「默认关」的理由应保留在 title 里，不能直接删掉',
   );
 });
 
@@ -455,9 +460,11 @@ test('闪动订阅挂在 apply 上，不挂在设置页组件上', async () => {
   const source = await readFile(clientPath, 'utf8');
   const applyBody = source.slice(source.indexOf('function apply(ctx)'));
   assert.ok(
-    applyBody.includes('subscribeFlashStream(flashStore)'),
+    applyBody.includes('subscribeFlashStream(flashStore'),
     '事件流订阅必须在 apply 里，不能在 SettingsPage 里',
   );
+  // 声音也走同一条流：关掉插件就不该还有回调在响。
+  assert.ok(applyBody.includes('playChime'), '声音应由这条订阅驱动');
 });
 
 test('预览走 /flash 这个同源路由，不另起请求', async () => {
@@ -482,6 +489,9 @@ async function renderSettingsTree() {
   const fakeDocument = {
     head: { appendChild: () => {}, removeChild: () => {} },
     createElement: () => ({ setAttribute: () => {}, textContent: '', remove: () => {} }),
+    // 声音通知在首次交互时解锁音频，会往 document 上挂 pointerdown/keydown。
+    addEventListener: () => {},
+    removeEventListener: () => {},
   };
 
   const createElement = (type, props, ...children) => ({

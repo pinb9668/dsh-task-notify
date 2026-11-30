@@ -25,7 +25,16 @@ import { createNoticeHub } from './src/notice-hub.js';
  * 插件在缺少该服务的 profile 里停在 pending，那是自找的故障面。
  */
 
-const DEFAULT_REASONS = ['completed', 'error', 'blocked'];
+/**
+ * 默认在这些结局下通知。
+ *
+ * `max-tokens`（输出被截断）默认开启：被截断的任务「看起来完成了」，但答案
+ * 是半截的——这正是最需要有人看一眼的情况。用户看到通知才知道该接着让它
+ * 说完，而不是以为任务已经结束。
+ *
+ * 与 @morgan9668/dsh-llm-gateway 的 DEFAULT_REASONS 保持一致。
+ */
+const DEFAULT_REASONS = ['completed', 'error', 'blocked', 'max-tokens'];
 
 /**
  * DSH 内部通知（界面闪动）的取值边界。
@@ -81,6 +90,19 @@ export function flashPeriodMs(durationSeconds, flashes) {
   const seconds = clampNumber(durationSeconds, IN_APP_MIN_SECONDS, IN_APP_MAX_SECONDS, DEFAULT_FLASH_SECONDS);
   const count = Math.round(clampNumber(flashes, IN_APP_MIN_FLASHES, IN_APP_MAX_FLASHES, DEFAULT_FLASH_FLASHES));
   return Math.round((seconds * 1000) / count);
+}
+
+/**
+ * 声音通知的配置收敛。
+ *
+ * 音量下限钳在 0.05：调到 0 却显示「已开启」会让人以为坏了——静音应该用
+ * 开关而不是音量。
+ */
+export function normalizeSound(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const numeric = typeof source.volume === 'number' ? source.volume : Number(source.volume);
+  const volume = Number.isFinite(numeric) ? Math.min(1, Math.max(0.05, numeric)) : 0.5;
+  return { enabled: source.enabled === true, volume };
 }
 
 /** DSH 内部通知的配置收敛。 */
@@ -199,6 +221,14 @@ export const Config = z.object({
    */
   showSkills: z.boolean().default(true),
   showPlugins: z.boolean().default(false),
+  /**
+   * 声音通知：任务结束时有声提示，与界面闪动、群机器人都独立。
+   * 默认关——声音比视觉打扰性强得多，由用户主动打开。
+   */
+  sound: z.object({
+    enabled: z.boolean().default(false),
+    volume: z.number().min(0.05).max(1).default(0.5),
+  }),
   maxExcerptChars: z.number().min(50).max(2000).default(400),
   timeoutMs: z.number().min(1000).max(30000).default(8000),
   /**
@@ -262,6 +292,7 @@ export function normalizeConfig(raw) {
     notifySubagents: config.notifySubagents === true,
     showSkills: config.showSkills !== false,
     showPlugins: config.showPlugins === true,
+    sound: normalizeSound(config.sound),
     maxExcerptChars: Number.isSafeInteger(config.maxExcerptChars) && config.maxExcerptChars > 0
       ? config.maxExcerptChars
       : 400,
@@ -407,9 +438,33 @@ export function apply(ctx, rawConfig) {
     // 先闪屏再发群：闪屏是本机的，不该等网络。deliver 里最长要等
     // timeoutMs（默认 8 秒），排在它后面会让界面延迟到那时才闪，
     // 而那时用户早就切走看别的了。
+    // 闪动与声音互相独立：任意一个关掉都不影响另一个。
     emitFlash({ reasonKind, title: rendered.title });
+    emitSound({ reasonKind });
 
     await deliver(rendered);
+  };
+
+  /**
+   * 声音通知：与闪动用**两个独立事件**。
+   *
+   * 不并进 flash 事件里，是因为两者是独立的开关：用户可以只要声音、只要
+   * 视觉，或都要。并成一个事件就得在客户端再拆，而那意味着客户端要维护
+   * 一份服务端配置的副本——设置一改，已打开的页面就用旧规则继续响。
+   *
+   * 开关状态不随事件下发开关本身：关掉之后服务端根本不发这个事件。
+   * 音量随事件下发，客户端不必自己读配置。
+   */
+  const emitSound = ({ reasonKind } = {}) => {
+    const config = currentConfig();
+    if (!config.enabled || config.sound.enabled !== true) return 0;
+    return hub.emit('sound', {
+      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      volume: config.sound.volume,
+      reasonKind: reasonKind ?? '',
+      badge: statusBadge(reasonKind),
+      at: Date.now(),
+    });
   };
 
   /**
@@ -681,6 +736,39 @@ export function apply(ctx, rawConfig) {
       log(`通知流路由注册失败：${error instanceof Error ? error.message : String(error)}`);
     }
 
+    /**
+     * 「试听」：让页面响一声，不落盘也不改配置。
+     *
+     * 和 /flash 同一个理由：用户要把声音调到合适才保存，逼他先保存再试听，
+     * 这按钮就只对已经点过保存的人有用。它**不看** sound.enabled——用户正
+     * 站在设置页上点试听，取消勾选之后还想听一眼再决定。
+     */
+    registerRoute(`${API_PREFIX}/sound`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        json(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const body = await readBody(request);
+      const volume = normalizeSound({
+        enabled: true,
+        volume: body?.sound?.volume ?? currentConfig().sound.volume,
+      }).volume;
+      const delivered = hub.emit('sound', {
+        id: `preview-${Date.now().toString(36)}`,
+        volume,
+        reasonKind: '',
+        badge: '试听',
+        at: Date.now(),
+        preview: true,
+      });
+      json(response, 200, { ok: delivered > 0, viewers: delivered, volume });
+    });
+
     // 发送测试通知
     registerRoute(`${API_PREFIX}/test`, async (request, response) => {
       let results = [];
@@ -743,6 +831,10 @@ export function apply(ctx, rawConfig) {
     /** 主动推送一条闪动事件（宿主侧可读状态：返回送达的页面数）。 */
     flash() {
       return emitFlash({ reasonKind: '', title: '' });
+    },
+    /** 主动响一声（宿主侧），返回送达的页面数。 */
+    sound() {
+      return emitSound({});
     },
     /** 当前有几个页面正连着通知流。 */
     get viewers() {

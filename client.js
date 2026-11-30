@@ -170,15 +170,90 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /* ---------------------------- 声音 ---------------------------- */
+
     /**
-     * 把闪动事件流接上。
+     * 用 Web Audio 合成一声提示音，而不是内置一个 mp3。
+     *
+     * 三个理由：插件包里多一个音频文件就要考虑许可与加载路径；合成音不需要
+     * 网络请求，不会因为资源没取到而静默失败；音色写在代码里，改起来是改数字。
+     *
+     * 与 @morgan9668/dsh-llm-gateway 的 client.js 保持同一套实现。
+     *
+     * 浏览器要求音频由用户手势解锁：没解锁前 play 返回 false，由调用方如实
+     * 提示，不假装响了。
+     */
+    const AUDIO = { context: null }
+
+    function ensureAudioContext() {
+      if (AUDIO.context !== null) return AUDIO.context
+      const Ctor = globalThis.AudioContext ?? globalThis.webkitAudioContext
+      if (typeof Ctor !== 'function') return null
+      try {
+        AUDIO.context = new Ctor()
+      } catch {
+        return null
+      }
+      return AUDIO.context
+    }
+
+    /** 在用户第一次交互时解锁音频。返回清理函数。 */
+    function unlockAudioOnGesture() {
+      const types = ['pointerdown', 'keydown']
+      const unlock = () => {
+        const ctx = ensureAudioContext()
+        if (ctx !== null) void ctx.resume?.().catch(() => {})
+        for (const type of types) document.removeEventListener(type, unlock, true)
+      }
+      for (const type of types) document.addEventListener(type, unlock, true)
+      return () => {
+        for (const type of types) document.removeEventListener(type, unlock, true)
+      }
+    }
+
+    /** 播一声提示音；返回是否真的响了。 */
+    function playChime(volume) {
+      const ctx = ensureAudioContext()
+      if (ctx === null) return false
+      if (ctx.state !== 'running') {
+        void ctx.resume?.().catch(() => {})
+        return false
+      }
+      const gainValue = Math.min(1, Math.max(0.05, Number(volume) || 0.5))
+      const now = ctx.currentTime
+      // 两个音：先高后低，短暂重叠出「叮咚」。
+      const notes = [
+        { freq: 880, start: 0, duration: 0.16 },
+        { freq: 660, start: 0.14, duration: 0.22 },
+      ]
+      try {
+        for (const note of notes) {
+          const osc = ctx.createOscillator()
+          const gain = ctx.createGain()
+          osc.type = 'sine'
+          osc.frequency.value = note.freq
+          gain.gain.setValueAtTime(0.0001, now + note.start)
+          gain.gain.exponentialRampToValueAtTime(gainValue, now + note.start + 0.02)
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + note.start + note.duration)
+          osc.connect(gain).connect(ctx.destination)
+          osc.start(now + note.start)
+          osc.stop(now + note.start + note.duration + 0.02)
+        }
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    /**
+     * 把提示事件流接上：闪动与声音共用一条 SSE，走不同的事件名。
      *
      * 断线处理照抄 dsh-our-free-model 的做法并保留同样的理由：EventSource
      * 默认无限重连会一直占着连接池，所以连续失败到上限先关掉，再按退避
      * （30s 起、翻倍、封顶 5 分钟）重开——永久关闭会让闪屏在宿主重启或
      * 休眠之后整体静默失效，而只有刷新页面才能救回来。
      */
-    function subscribeFlashStream(store) {
+    function subscribeFlashStream(store, onSound) {
       if (typeof EventSource !== 'function') return () => {}
       let disposed = false
       let source
@@ -208,6 +283,14 @@ window.__ModuleLoader__.load({
           }, Math.min(30_000 * 2 ** retries, 300_000))
           retries += 1
         }
+        source.addEventListener('sound', event => {
+          errors = 0
+          try {
+            onSound?.(JSON.parse(event.data))
+          } catch {
+            /* 坏帧丢掉，不出声不影响主流程 */
+          }
+        })
         source.addEventListener('flash', event => {
           errors = 0
           try {
@@ -611,6 +694,8 @@ window.__ModuleLoader__.load({
       const [testMsg, setTestMsg] = useState('')
       const [previewing, setPreviewing] = useState(false)
       const [previewMsg, setPreviewMsg] = useState('')
+      const [soundTesting, setSoundTesting] = useState(false)
+      const [soundMsg, setSoundMsg] = useState('')
 
       const load = useCallback(async () => {
         try {
@@ -691,6 +776,33 @@ window.__ModuleLoader__.load({
           setPreviewMsg(`预览失败：${e.message}`)
         } finally {
           setPreviewing(false)
+        }
+      }, [settings])
+
+      /**
+       * 「试听声音」：让页面响一声。
+       *
+       * 和闪动预览同理——用户站在设置页上，需要先听到才知道该不该开。
+       * 它不看开关状态，也不落盘。
+       */
+      const runSoundTest = useCallback(async () => {
+        setSoundTesting(true)
+        setSoundMsg('')
+        try {
+          const data = await callApi('/sound', {
+            method: 'POST',
+            body: JSON.stringify({ sound: { volume: settings?.sound?.volume ?? 0.5 } }),
+          })
+          setSoundMsg(
+            data?.viewers
+                // 真正是否出声由页面决定，这里如实说「已发送」并提示解锁条件。
+              ? '已发送提示音；没听到的话先点一下页面（浏览器要一次交互才能出声）'
+              : '没有页面连着通知流（刷新页面后再试）',
+          )
+        } catch (e) {
+          setSoundMsg(`试听失败：${e.message}`)
+        } finally {
+          setSoundTesting(false)
         }
       }, [settings])
 
@@ -775,7 +887,13 @@ window.__ModuleLoader__.load({
             { className: 'tn-btn-ghost', onClick: runPreview, disabled: previewing },
             previewing ? '闪动中…' : '闪一下试试',
           ),
+          h(
+            'button',
+            { className: 'tn-btn-ghost', onClick: runSoundTest, disabled: soundTesting },
+            soundTesting ? '播放中…' : '试听声音',
+          ),
         ),
+        soundMsg !== '' && h('p', { className: 'tn-hint', style: { margin: '0 0 8px' } }, soundMsg),
         // 三项并排一行。
         h(
           'div',
@@ -879,13 +997,14 @@ window.__ModuleLoader__.load({
             disabled: saving,
             onChange: value => setPath(['enabled'], value),
           }),
+          // 「子代理会话也通知」换成「开启声音通知」：前者默认关、几乎没人开，
+          // 而「任务结束了给我响一声」是更常见的诉求。
           h(Toggle, {
-            label: '子代理会话也通知',
-            // 长括号说明挪进 title：一行里放不下，也不该为它换行。
-            title: '默认关，避免子代理会话刷屏',
-            checked: settings.notifySubagents === true,
+            label: '开启声音通知',
+            title: '任务结束时响一声提示音。默认关——声音比视觉打扰强得多，需要时再开',
+            checked: settings.sound?.enabled === true,
             disabled: saving,
-            onChange: value => setPath(['notifySubagents'], value),
+            onChange: value => setPath(['sound', 'enabled'], value),
           }),
           // 与 @morgan9668/dsh-llm-gateway 的设置页保持同样的两个开关、同样的
           // 默认值：两个插件可能装在同一个 profile 里，同一个「显示技能」在
@@ -1042,7 +1161,16 @@ window.__ModuleLoader__.load({
       ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'task-notify: dictionaries')
 
       // 事件流只开一条，跟着插件的生命周期开合。
-      ctx.effect(() => subscribeFlashStream(flashStore), 'task-notify: flash stream')
+      ctx.effect(
+        () => subscribeFlashStream(flashStore, payload => {
+          // 音量随事件下发；关掉开关后服务端不再发这个事件，页面自然安静。
+          playChime(payload?.volume)
+        }),
+        'task-notify: flash stream',
+      )
+
+      // 浏览器要求音频由用户手势解锁：挂在第一次点击或按键上。
+      ctx.effect(() => unlockAudioOnGesture(), 'task-notify: audio unlock')
 
       // settings.section 是设置页里的一个分区；id 决定它的命名空间，
       // order 决定排序（our-free-model 用 35）。

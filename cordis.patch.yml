@@ -20,9 +20,16 @@
           - completed
           - error
           - blocked
+          # 输出被截断「看起来完成了」，但答案是半截的，默认也通知。
+          - max-tokens
 
         # 子代理会话默认不通知，避免内部子任务刷屏。
         notifySubagents: false
+
+        # 声音通知：任务结束时响一声。默认关——声音比视觉打扰强得多。
+        sound:
+          enabled: false
+          volume: 0.5
 
         # 通知里显示本次用到的技能（取自 skill 工具的参数，准确）。
         showSkills: true

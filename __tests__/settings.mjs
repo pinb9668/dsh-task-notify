@@ -40,7 +40,10 @@ test('Config 能被 schemastery 校验并给出默认值', () => {
   // 字段是 volatile 活引用，所以先解引用再断言默认值。
   const parsed = resolveConfig(Config({}));
   assert.equal(parsed.enabled, true);
-  assert.deepEqual(parsed.reasons, ['completed', 'error', 'blocked']);
+  // max-tokens 现在也默认通知：被截断的任务看起来完成了，但答案是半截的。
+  assert.deepEqual(parsed.reasons, ['completed', 'error', 'blocked', 'max-tokens']);
+  // 声音默认关闭。
+  assert.deepEqual(parsed.sound, { enabled: false, volume: 0.5 });
   assert.equal(parsed.notifySubagents, false);
   assert.equal(parsed.maxExcerptChars, 400);
   assert.equal(parsed.timeoutMs, 8000);
