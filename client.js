@@ -24,6 +24,17 @@ window.__ModuleLoader__.load({
 
     /** 与 Host 的 patch row id 一致。 */
     const NS = 'task-notify'
+
+    /**
+     * 设置侧栏的插件图标（128×128 PNG，内联成 data URL）。
+     *
+     * DSH 的图标元数据（`meta.icon`）只由**插件管理器**读取渲染；设置页侧栏
+     * 走另一个 slot —— `settings.section.icon`，它不读 Host 的 meta，需要
+     * 插件自己注册一个组件。客户端也拿不到 Host 侧的 base64（那是另一个
+     * 进程算的），所以这里自己带一份。约 4 KB 换侧栏里能一眼认出，值得。
+     */
+    const NAV_ICON = 'data:image/png;base64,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'
+
     /** 同源 API 前缀，必须与 index.js 的路由一致。 */
     const API = '/api/task-notify'
 
@@ -1765,6 +1776,23 @@ window.__ModuleLoader__.load({
             locale: NS,
           },
           props => h(SettingsPage, { ...props, flashStore }),
+        ),
+      )
+
+      /**
+       * 侧栏图标：`settings.section.icon` 用 `{ only: row.id }` 定位，
+       * 所以 id 必须与上面那个 section **完全一致**。
+       */
+      ctx.slots.inject('settings.section.icon', () =>
+        ctx.slots.register(
+          { name: 'settings.section.icon', id: 'task-notify', locale: NS },
+          props => h('img', {
+            src: NAV_ICON,
+            width: typeof props?.size === 'number' ? props.size : 16,
+            height: typeof props?.size === 'number' ? props.size : 16,
+            alt: '',
+            style: { display: 'block', borderRadius: 4 },
+          }),
         ),
       )
 

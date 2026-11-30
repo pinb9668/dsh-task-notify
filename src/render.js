@@ -224,7 +224,12 @@ export function renderNotification(input) {
    * 两个插件可能同时装在同一个 profile 里、往同一个群发消息，版式不一致
    * 只会让人以为它们是两个不同的功能。
    */
-  const lines = [`**${statusBadge(reasonKind, lang)}**　${reasonLabel(reasonKind, lang)}`];
+  // 首行只留徽标：它已经写明结局（✅ Task completed / ⚠️ Output truncated），
+  // 再拼一个 reasonLabel 就是同一句话说两遍——英文下尤其明显。
+  // 仅当结局不在已知列表里（徽标退化成「回合结束」）时才把原始 kind 带出来。
+  // 与 @morgan9668/dsh-llm-gateway 同一处修复。
+  const known = ['completed', 'error', 'blocked', 'max-tokens', 'aborted', 'interrupted'];
+  const lines = [`**${statusBadge(reasonKind, lang)}**${known.includes(reasonKind) ? '' : `　${reasonLabel(reasonKind, lang)}`}`];
 
   // 概要
   lines.push(t('label.summary'));
