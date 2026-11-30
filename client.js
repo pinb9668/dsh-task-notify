@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       // dsh-task-notify 的「任务完成通知」，只写「DSH 大模型网关」的话，
       // 用户想「不再收到通知」时只会点那一页，在这里永远找不到开关。
       zh: {
-        nav: '任务完成通知',
+        nav: '任务通知',
         title: '任务完成通知',
         loading: '读取配置中…',
         retry: '重试',
@@ -82,6 +82,8 @@ window.__ModuleLoader__.load({
         reasonBlocked: '被阻塞',
         reasonMaxTokens: '超长截断',
         reasonAborted: '被中止',
+        unitSeconds: '秒',
+        unitTimes: '次',
 
         // 内部通知
         inAppName: 'DSH 内部通知',
@@ -190,7 +192,7 @@ window.__ModuleLoader__.load({
         phSmtpPass: '应用专用密码',
       },
       en: {
-        nav: 'Task completion notifier',
+        nav: 'TaskNotify',
         title: 'Task completion notifier',
         loading: 'Loading configuration…',
         retry: 'Retry',
@@ -232,6 +234,8 @@ window.__ModuleLoader__.load({
         reasonBlocked: 'Blocked',
         reasonMaxTokens: 'Truncated',
         reasonAborted: 'Aborted',
+        unitSeconds: 's',
+        unitTimes: '×',
 
         inAppName: 'DSH in-app notification',
         inAppOn: 'On',
@@ -1326,7 +1330,7 @@ window.__ModuleLoader__.load({
             value: inAppFlashes,
             min: LIMITS.flashes.min,
             max: LIMITS.flashes.max,
-            unitText: '次',
+            unitText: t('unitTimes'),
             disabled: saving,
             onCommit: value => setPath(['inApp', 'flashes'], value),
           }),
@@ -1335,7 +1339,7 @@ window.__ModuleLoader__.load({
             value: inAppSeconds,
             min: LIMITS.seconds.min,
             max: LIMITS.seconds.max,
-            unitText: '秒',
+            unitText: t('unitSeconds'),
             disabled: saving,
             onCommit: value => setPath(['inApp', 'durationSeconds'], value),
           }),
@@ -1371,7 +1375,7 @@ window.__ModuleLoader__.load({
           ),
           h('p', { className: 'tn-hint' }, hint),
           h(Toggle, {
-            label: `启用${name}`,
+            label: t('enableChannel', { name }),
             checked: cfg.enabled === true,
             disabled: saving,
             onChange: value => setPath(['channels', kind, 'enabled'], value),
