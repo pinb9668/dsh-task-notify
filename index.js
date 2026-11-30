@@ -99,6 +99,56 @@ export function normalizeInApp(raw) {
 }
 
 /**
+ * 从事件里取它自己的时间戳。
+ *
+ * DSH 提交的每条会话事件都带 `time`（毫秒）。这个值有两条硬性好处：
+ *   · 不受插件重启影响 —— 插件每次 reconcile 都会重新 apply，
+ *     内存里记住的「回合开始时刻」随之清零；
+ *   · 与日志里其它事件同一个时钟，算出来的差值和 DSH 自己显示的一致。
+ *
+ * 只在 `time` 缺失或不是有限数时退回调用方给的兜底值（通常是 Date.now()）。
+ */
+export function eventTime(event, fallback) {
+  const time = event?.time;
+  return typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : fallback;
+}
+
+/**
+ * 从会话事件日志里算某一回合的耗时。
+ *
+ * 取**同一 turn 号**的 turn/start 与 turn/end 两条事件的时间差。这是跨
+ * 插件重启唯一可靠的算法：内存里的 Map 一重新 apply 就空了，而日志还在。
+ *
+ * 找不到配对、或时间戳缺失、或差值为负时返回 undefined——交给调用方决定
+ * 怎么降级，而不是在这里编一个数字出来。
+ */
+export function turnDurationFromEvents(events, turn) {
+  if (!Array.isArray(events) || events.length === 0) return undefined;
+  if (!Number.isInteger(turn) || turn < 0) return undefined;
+
+  let startTime;
+  let endTime;
+  // 反向扫：同一个 turn 号在日志里只应出现一次起止，从新往旧找能最快命中。
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (event?.data?.turn !== turn) continue;
+    if (event.type === 'turn/end' && endTime === undefined) {
+      const time = event?.time;
+      if (typeof time === 'number' && Number.isFinite(time)) endTime = time;
+    } else if (event.type === 'turn/start' && startTime === undefined) {
+      const time = event?.time;
+      if (typeof time === 'number' && Number.isFinite(time)) startTime = time;
+    }
+    if (startTime !== undefined && endTime !== undefined) break;
+  }
+
+  if (startTime === undefined || endTime === undefined) return undefined;
+  const duration = endTime - startTime;
+  // 负值说明日志里的时钟不一致（导入的旧会话、时钟回拨），宁可不报也不报错数。
+  return duration >= 0 ? duration : undefined;
+}
+
+/**
  * 读会话的完整事件日志（按发生顺序，旧 → 新）。
  *
  * DSH 的 `Session` 类上真正的读法是 `snapshotEvents(fromSeq?, toSeqExclusive?)`；
@@ -375,7 +425,13 @@ export function apply(ctx, rawConfig) {
   // 事件订阅：整个插件唯一的外部挂载点。
   const dispose = ctx.on('session/event', (session, event) => {
     if (event?.type === 'turn/start') {
-      turnStarts.set(session?.id, { at: Date.now(), turn: event?.data?.turn });
+      turnStarts.set(session?.id, {
+        // 优先记事件自带的 `time`（DSH 提交日志时打的时间戳），
+        // 而不是 Date.now()：后者只是「插件看到这条事件的那一刻」，
+        // 插件在回合中途被 reconcile 重启过，这个值就丢了，耗时随即变成「未知」。
+        at: eventTime(event, Date.now()),
+        turn: event?.data?.turn,
+      });
       return;
     }
 
@@ -401,9 +457,6 @@ export function apply(ctx, rawConfig) {
     }
 
     const started = turnStarts.get(session?.id);
-    const durationMs = started?.at ? Date.now() - started.at : Number.NaN;
-    // turn 号优先取 turn/start 记下的那个；没有就退回 turn/end 自带的值，
-    // 保证「只统计本轮」这条过滤永远有值可用。
     const turn = started?.turn ?? event?.data?.turn;
     turnStarts.delete(session?.id);
 
@@ -415,6 +468,17 @@ export function apply(ctx, rawConfig) {
     //   · 老版本 DSH（0.1.0/0.1.1）只有 `events` getter，所以两条都试。
     // 读日志失败按「空日志」处理：内容降级可以，把异常抛给 harness 不行。
     const events = sessionEvents(session);
+
+    /**
+     * 耗时优先从事件日志里算，其次才退回内存里记的那一刻。
+     *
+     * 这是本次「耗时又变成未知」的正解：内存里的 turnStarts 只在插件实例
+     * 活着时有效，而插件每次改配置都会被 reconcile 重启一次。一旦重启发生
+     * 在回合中途，turn/start 那条记录就没了，turn/end 到来时自然算不出差值。
+     * 日志里的 `time` 是 DSH 提交时打的时间戳，跨重启、跨进程都还在。
+     */
+    const durationMs = turnDurationFromEvents(events, turn)
+      ?? (started?.at ? eventTime(event, Date.now()) - started.at : Number.NaN);
 
     // fire-and-forget
     void dispatch({ session, events, reasonKind, durationMs, turn });

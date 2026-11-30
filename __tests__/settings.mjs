@@ -459,5 +459,119 @@ test('turn 号缺失时退回 turn/end 自带的值，过滤不会失效', async
   }
 });
 
+/* ---------------- 耗时：必须能跨插件重启算出来 ---------------- */
+
+test('turnDurationFromEvents 用事件自带的 time 算差值', async () => {
+  const { turnDurationFromEvents } = await import('../index.js');
+
+  const events = [
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'assistant/message', time: 1_500, data: { turn: 1 } },
+    { type: 'turn/end', time: 4_200, data: { turn: 1, reason: { kind: 'completed' } } },
+  ];
+  assert.equal(turnDurationFromEvents(events, 1), 3_200);
+});
+
+test('turnDurationFromEvents 只认同一个 turn 号，不串到历史回合', async () => {
+  const { turnDurationFromEvents } = await import('../index.js');
+
+  const events = [
+    { type: 'turn/start', time: 1_000, data: { turn: 1 } },
+    { type: 'turn/end', time: 9_000, data: { turn: 1 } },
+    { type: 'turn/start', time: 10_000, data: { turn: 2 } },
+    { type: 'turn/end', time: 11_000, data: { turn: 2 } },
+  ];
+  assert.equal(turnDurationFromEvents(events, 1), 8_000);
+  assert.equal(turnDurationFromEvents(events, 2), 1_000, '第 2 回合应只算 1 秒，不能把第 1 回合算进来');
+});
+
+test('turnDurationFromEvents 对缺失 / 异常输入返回 undefined，不编数字', async () => {
+  const { turnDurationFromEvents } = await import('../index.js');
+
+  assert.equal(turnDurationFromEvents([], 1), undefined);
+  assert.equal(turnDurationFromEvents(undefined, 1), undefined);
+  // 只有 start 没有 end
+  assert.equal(turnDurationFromEvents([{ type: 'turn/start', time: 1, data: { turn: 1 } }], 1), undefined);
+  // 时间戳缺失
+  assert.equal(
+    turnDurationFromEvents([
+      { type: 'turn/start', data: { turn: 1 } },
+      { type: 'turn/end', data: { turn: 1 } },
+    ], 1),
+    undefined,
+  );
+  // 时钟回拨：差值为负时宁可不报
+  assert.equal(
+    turnDurationFromEvents([
+      { type: 'turn/start', time: 9_000, data: { turn: 1 } },
+      { type: 'turn/end', time: 1_000, data: { turn: 1 } },
+    ], 1),
+    undefined,
+  );
+  // turn 号不合法
+  assert.equal(turnDurationFromEvents([{ type: 'turn/start', time: 1, data: { turn: 1 } }], undefined), undefined);
+  assert.equal(turnDurationFromEvents([{ type: 'turn/start', time: 1, data: { turn: 1 } }], 1.5), undefined);
+});
+
+test('eventTime 优先用事件时间戳，缺失才退回兜底值', async () => {
+  const { eventTime } = await import('../index.js');
+
+  assert.equal(eventTime({ time: 1_700_000_000_000 }, 42), 1_700_000_000_000);
+  for (const bad of [{}, { time: undefined }, { time: NaN }, { time: 0 }, { time: '12' }, null]) {
+    assert.equal(eventTime(bad, 42), 42, `${JSON.stringify(bad)} 应退回兜底值`);
+  }
+});
+
+test('插件中途重启（turnStarts 已清空）仍然报出耗时而不是「未知」', async () => {
+  // 这是用户实际遇到的故障：改配置触发了 reconcile，插件重新 apply，
+  // 内存里那条 turn/start 记录随之消失，回合结束时耗时变成「未知」。
+  const received = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    received.push(JSON.parse(init.body));
+    return { ok: true, status: 200, text: async () => JSON.stringify({ errcode: 0 }) };
+  };
+  try {
+    // 日志里带着完整的起止事件，时间戳是 DSH 提交时打的
+    const events = [
+      { type: 'turn/start', time: 1_000_000, data: { turn: 3 } },
+      {
+        type: 'assistant/message',
+        time: 1_030_000,
+        data: {
+          turn: 3,
+          usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 },
+          message: { content: [{ type: 'text', text: '重启之后的这一轮' }] },
+        },
+      },
+      { type: 'turn/end', time: 1_192_000, data: { turn: 3, reason: { kind: 'completed' } } },
+    ];
+
+    const handlers = [];
+    const ctx = {
+      on: (ev, h) => { if (ev === 'session/event') handlers.push(h); return () => {}; },
+      logger: { info: () => {}, warn: () => {} },
+      get: () => undefined,
+    };
+    apply(ctx, {
+      enabled: true,
+      reasons: ['completed'],
+      channels: { wecom: { enabled: true, webhook: 'https://qyapi.weixin.qq.com/hook' } },
+    });
+
+    const session = { id: 'restarted', header: { delegationDepth: 0 }, snapshotEvents: () => events };
+
+    // 关键：故意不发 turn/start —— 等价于插件在回合中途重启过。
+    handlers[0](session, { type: 'turn/end', time: 1_192_000, data: { turn: 3, reason: { kind: 'completed' } } });
+    await new Promise((r) => setTimeout(r, 250));
+
+    const content = received[received.length - 1]?.markdown?.content ?? '';
+    assert.ok(!content.includes('未知'), `耗时不该是「未知」，实际正文：${content}`);
+    assert.ok(content.includes('3分12秒'), `应报 192 秒 → 3分12秒，实际：${content}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 
 await run();
