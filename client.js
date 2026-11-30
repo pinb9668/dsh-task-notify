@@ -32,8 +32,8 @@ window.__ModuleLoader__.load({
       // dsh-task-notify 的「任务完成通知」，只写「DSH 大模型网关」的话，
       // 用户想「不再收到通知」时只会点那一页，在这里永远找不到开关。
       zh: {
-        nav: '任务通知',
-        title: '任务完成通知',
+        nav: 'TaskNotify',
+        title: 'TaskNotify',
         loading: '读取配置中…',
         retry: '重试',
         loadFailed: '读取配置失败：{message}',
@@ -400,7 +400,16 @@ window.__ModuleLoader__.load({
      * key 必须与 Host 侧 index.js 的 REASON_CHOICES / DEFAULT_REASONS 一致——
      * 那边只有 key，这里补上给人看的字。
      */
-    const REASON_LABELS = [
+    /**
+     * 结局列表：key 固定，**文案在渲染时才算**。
+     *
+     * 写成模块级常量数组、元素里直接调 `t(...)` 是不行的——那在插件加载时
+     * 求值一次，而翻译函数要 `apply()` 之后才绑定语言。结果切英文时这几个
+     * 勾选框仍是中文，而其它文案都变了，看起来像漏翻。
+     *
+     * 与 @morgan9668/dsh-llm-gateway 同一处修复。
+     */
+    const reasonLabels = () => [
       ['completed', t('reasonCompleted')],
       ['error', t('reasonError')],
       ['blocked', t('reasonBlocked')],
@@ -1355,7 +1364,7 @@ window.__ModuleLoader__.load({
           { className: 'tn-hint', style: { margin: '6px 0 0' } },
           previewMsg !== ''
             ? previewMsg
-            : `${inAppSeconds} 秒内 ${inAppFlashes} 次，每次约 ${inAppPeriod} 毫秒`,
+            : t('flashSummary', { seconds: inAppSeconds, flashes: inAppFlashes, period: inAppPeriod }),
         ),
       )
 
@@ -1491,14 +1500,14 @@ window.__ModuleLoader__.load({
             h(
               'span',
               { className: 'tn-badge' },
-              `${(Array.isArray(settings.reasons) ? settings.reasons : []).length} / ${REASON_LABELS.length} 已选`,
+              t('reasonsBadge', { selected: (Array.isArray(settings.reasons) ? settings.reasons : []).length, total: reasonLabels().length }),
             ),
           ),
           h('p', { className: 'tn-hint' }, t('reasonsHint')),
           h(
             'div',
             { className: 'tn-sources' },
-            ...REASON_LABELS.map(([key, label]) =>
+            ...reasonLabels().map(([key, label]) =>
               h(Toggle, {
                 key,
                 label,
@@ -1544,8 +1553,7 @@ window.__ModuleLoader__.load({
           'dingtalk',
           dingtalk,
           Boolean(dingtalk.enabled && dingtalk.webhook),
-          '群 → 智能群助手 → 添加机器人 → 自定义 → 复制 Webhook。'
-            + '若安全设置选了「加签」，把密钥一并填上；选了「自定义关键词」则不用。',
+          t('hintDingtalk'),
           [
             ['webhook', t('fWebhook'), 'https://oapi.dingtalk.com/robot/send?access_token=...'],
             ['secret', t('fSignSecret'), 'SEC...'],
@@ -1567,7 +1575,7 @@ window.__ModuleLoader__.load({
           t('hintWechat'),
           [
             ['serverchanSendKey', t('fServerchan'), t('phServerchan')],
-            ['wxpusherAppToken', '或 WxPusher appToken', 'AT_...'],
+            ['wxpusherAppToken', t('fWxpusher'), t('phWxpusher')],
           ],
         ),
 
@@ -1578,8 +1586,8 @@ window.__ModuleLoader__.load({
           Boolean(telegram.enabled && telegram.botToken && telegram.chatId),
           t('hintTelegram'),
           [
-            ['botToken', 'Bot Token', '123456:ABC-DEF...'],
-            ['chatId', 'Chat ID', t('phChatId')],
+            ['botToken', t('fBotToken'), t('phBotToken')],
+            ['chatId', t('fChatId'), t('phChatId')],
           ],
         ),
         channelBlock(
