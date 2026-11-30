@@ -233,14 +233,22 @@ export function renderNotification(input) {
   if (tools.total > 0) {
     lines.push(`🔧 **工具调用** ${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
   }
-  // 技能紧跟在工具调用下面：两者回答同一个问题——这次用了什么。
-  // 一个都没用就整行不出现，不写「无」这种占位。
-  if (skills.length > 0) {
-    lines.push(`🧩 **技能** ${skills.join('、')}`);
+  /**
+   * 技能/插件这两行**只要功能开着就始终出现**，没用就写「无」。
+   *
+   * 之前是「没有就整行省略」，理由是少占地方。但省略会带来真实的困惑：
+   * 收到一条没有技能行的通知时，读者无法区分「这一轮确实没用技能」和
+   * 「这个插件根本不报技能」——两种情况的界面完全一样。写「无」是一次性的
+   * 一个词，却把这件事说清楚了。
+   *
+   * 开关关掉时仍然整行不出现：那是用户明确选择不要这个信息，不是「没有」。
+   */
+  if (showSkills === true) {
+    lines.push(`🧩 **技能** ${skills.length > 0 ? skills.join('、') : '无'}`);
   }
   // 插件默认不显示：工具名到插件包的映射只能靠约定，猜错会被当真。
-  if (plugins.length > 0) {
-    lines.push(`📦 **插件** ${plugins.join('、')}`);
+  if (showPlugins === true) {
+    lines.push(`📦 **插件** ${plugins.length > 0 ? plugins.join('、') : '无'}`);
   }
 
   // 耗时不再单独占行：贴在 token 标题行右侧。
