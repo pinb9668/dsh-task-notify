@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="任务完成通知">
-  <rect width="64" height="64" rx="14" fill="#2b7fff"/>
-  <!-- 铃铛主体 -->
-  <path d="M32 13c-6.1 0-11 4.9-11 11v8.2l-3.6 5.1c-.7 1-.0 2.4 1.2 2.4h26.8c1.2 0 1.9-1.4 1.2-2.4L43 32.2V24c0-6.1-4.9-11-11-11z"
-        fill="#fff"/>
-  <!-- 铃舌 -->
-  <path d="M28.4 43.5a3.8 3.8 0 0 0 7.2 0z" fill="#fff"/>
-  <!-- 完成对勾 -->
-  <circle cx="45" cy="19" r="9" fill="#1a9d55" stroke="#2b7fff" stroke-width="2.5"/>
-  <path d="M41 19.2l2.6 2.6 5-5.2" fill="none" stroke="#fff" stroke-width="2.6"
-        stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" role="img" aria-label="Task completion notifier">
+  <title>Task completion notifier</title>
+  <!-- 与网关图标同一套骨架（圆角方框 + 左侧三条入线），右下角换成铃铛 -->
+  <g fill="none" stroke="#2f6feb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="13.5" y="7.5" width="15" height="21" rx="4.5"/>
+    <path d="M6 11.5h4.5M6 18h4.5M6 24.5h4.5"/>
+  </g>
+  <!-- 铃铛：居中放大，占方框内约 60% 高度，16px 下仍能认出 -->
+  <path d="M21 13.6c-2.6 0-4.7 2.1-4.7 4.7v3.4l-1.4 2c-.3.5 0 1.1.6 1.1h11c.6 0 .9-.6.6-1.1l-1.4-2v-3.4c0-2.6-2.1-4.7-4.7-4.7z"
+        fill="#12b886"/>
+  <path d="M19.6 25.1a1.5 1.5 0 0 0 2.8 0z" fill="#12b886"/>
 </svg>

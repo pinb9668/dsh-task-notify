@@ -8,6 +8,29 @@
  */
 
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/**
+ * 配置现在落在 `~/.dsh/dsh-task-notify.json`，与插件安装位置无关。
+ *
+ * 这带来一个测试上的要求：用例之间必须各自有一个干净的 HOME，
+ * 否则前一个用例写入的文件会被后一个读到，断言互相污染。
+ * 每个用例开头调 `isolateHome()`，结束时 `cleanupHome()`。
+ */
+let sandboxHome;
+function isolateHome() {
+  sandboxHome = mkdtempSync(join(tmpdir(), 'tn-settings-'));
+  process.env.HOME = sandboxHome;
+  return sandboxHome;
+}
+function cleanupHome() {
+  if (sandboxHome !== undefined) {
+    try { rmSync(sandboxHome, { recursive: true, force: true }) } catch { /* 清不掉就算了 */ }
+    sandboxHome = undefined;
+  }
+}
 
 import { Config, resolveConfig, normalizeConfig, readyChannels, apply } from '../index.js';
 
@@ -24,6 +47,9 @@ async function run() {
       failures += 1;
       console.log(`✗ ${name}`);
       console.log(`  ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      // 用例之间隔离：每个用例的 HOME 都删掉，免得写入的配置文件串场。
+      cleanupHome();
     }
   }
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);
@@ -111,6 +137,7 @@ test('resolveConfig 对普通对象原样返回', () => {
 /* ------------------- 配置改完不重启也生效 ------------------- */
 
 test('关总开关后 turn/end 不再发送', async () => {
+  isolateHome();
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -163,6 +190,7 @@ test('关总开关后 turn/end 不再发送', async () => {
 });
 
 test('渠道未启用时即使有 webhook 也不发', async () => {
+  isolateHome();
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {
@@ -199,6 +227,7 @@ test('渠道未启用时即使有 webhook 也不发', async () => {
 });
 
 test('设置卡调用 sendTest 能真的发出测试通知', async () => {
+  isolateHome();
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -226,6 +255,7 @@ test('设置卡调用 sendTest 能真的发出测试通知', async () => {
 });
 
 test('没有可用渠道时 sendTest 返回空数组而不是抛错', async () => {
+  isolateHome();
   const ctx = { on: () => () => {}, logger: { info: () => {}, warn: () => {} } };
   const handle = apply(ctx, { channels: {} });
   const results = await handle.sendTest();
@@ -235,6 +265,7 @@ test('没有可用渠道时 sendTest 返回空数组而不是抛错', async () =
 /* ------------------- 设置卡与 Host 的路由接线 ------------------- */
 
 test('Host 注册两条精确的 API 路由（settings + test），且 settings 不重复注册', async () => {
+  isolateHome();
   const registrations = [];
   const ctx = {
     on: () => () => {},
@@ -276,6 +307,7 @@ test('Host 注册两条精确的 API 路由（settings + test），且 settings 
 });
 
 test('GET /api/task-notify/settings 返回当前配置', async () => {
+  isolateHome();
   const registrations = [];
   const ctx = {
     on: () => () => {},
@@ -305,6 +337,7 @@ test('GET /api/task-notify/settings 返回当前配置', async () => {
 });
 
 test('POST /api/task-notify/test 真的发通知并回报', async () => {
+  isolateHome();
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -344,6 +377,7 @@ test('POST /api/task-notify/test 真的发通知并回报', async () => {
 });
 
 test('没有 webServer 时插件照常工作，只是少了测试路由', () => {
+  isolateHome();
   const ctx = { on: () => () => {}, logger: { info: () => {}, warn: () => {} } };
   const handle = apply(ctx, { channels: {} });
   assert.equal(typeof handle.sendTest, 'function');
@@ -369,6 +403,7 @@ test('sessionEvents 用 snapshotEvents 读日志（不是 collectEvents）', asy
 });
 
 test('通知的概要与 token 只算本轮，不掺历史轮次', async () => {
+  isolateHome();
   const received = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {

@@ -11,8 +11,17 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { apply } from '../index.js';
+
+/**
+ * 配置落在 ~/.dsh/dsh-task-notify.json。整个 e2e 文件用一个一次性 HOME，
+ * 免得读到本机真实配置、也免得写坏它。
+ */
+process.env.HOME = mkdtempSync(join(tmpdir(), 'tn-e2e-'));
 
 const received = [];
 

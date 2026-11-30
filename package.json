@@ -1,6 +1,6 @@
 {
   "name": "@morgan9668/dsh-task-notify",
-  "version": "1.6.4",
+  "version": "1.8.0",
   "type": "module",
   "description": "任务完成通知：每个回合结束后，把任务概要、耗时与 token 消耗推送到飞书 / 钉钉 / 企业微信群机器人（微信通道预留）；新增 DSH 内部通知——整个程序背景按配置的次数、时长与颜色闪动。",
   "author": "chenzhao",
@@ -40,7 +40,7 @@
     "@deepseek-ai/schemastery": "^3.18.4"
   },
   "scripts": {
-    "test": "node __tests__/unit.mjs && node __tests__/settings.mjs && node __tests__/in-app.mjs && node __tests__/client.mjs && node __tests__/e2e.mjs"
+    "test": "node __tests__/unit.mjs && node __tests__/settings.mjs && node __tests__/persistence.mjs && node __tests__/in-app.mjs && node __tests__/client.mjs && node __tests__/e2e.mjs"
   },
   "keywords": [
     "dsh-plugin",

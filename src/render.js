@@ -9,6 +9,8 @@
  *   session/title      对话标题
  */
 
+import { translator } from './i18n.js';
+
 /** 回合结局的中文说法；未收录的原样返回英文，不硬翻。 */
 const REASON_LABELS = {
   completed: '已完成',
@@ -19,31 +21,33 @@ const REASON_LABELS = {
   interrupted: '已中断',
 };
 
-export function reasonLabel(kind) {
-  return REASON_LABELS[kind] ?? String(kind ?? '未知');
+export function reasonLabel(kind, lang = 'zh') {
+  const t = translator(lang);
+  const known = ['completed', 'error', 'blocked', 'max-tokens', 'aborted', 'interrupted'];
+  if (known.includes(kind)) return t(`reason.${kind}`);
+  return String(kind ?? t('reason.unknown'));
 }
 
 /** 里程碑文案：不同结局给出不同的首要提示，避免「出错」也显示 ✅。 */
-export function statusBadge(kind) {
-  if (kind === 'completed') return '✅ 任务完成';
-  if (kind === 'error') return '❌ 任务出错';
-  if (kind === 'blocked') return '⏸️ 任务待处理';
-  if (kind === 'max-tokens') return '⚠️ 输出被截断';
-  if (kind === 'aborted' || kind === 'interrupted') return '⏹️ 任务已中止';
-  return 'ℹ️ 回合结束';
+export function statusBadge(kind, lang = 'zh') {
+  const t = translator(lang);
+  if (kind === 'aborted' || kind === 'interrupted') return t('badge.aborted');
+  const known = ['completed', 'error', 'blocked', 'max-tokens'];
+  return known.includes(kind) ? t(`badge.${kind}`) : t('badge.default');
 }
 
 /** 毫秒 → 「3分12秒」/「1小时02分」/「840毫秒」。 */
-export function formatDuration(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return '未知';
-  if (ms < 1000) return `${Math.round(ms)}毫秒`;
+export function formatDuration(ms, lang = 'zh') {
+  const t = translator(lang);
+  if (!Number.isFinite(ms) || ms < 0) return t('body.unknown');
+  if (ms < 1000) return t('unit.ms', { value: Math.round(ms) });
   const totalSeconds = Math.round(ms / 1000);
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
-  if (hours > 0) return `${hours}小时${String(minutes).padStart(2, '0')}分`;
-  if (minutes > 0) return `${minutes}分${String(seconds).padStart(2, '0')}秒`;
-  return `${seconds}秒`;
+  if (hours > 0) return t('unit.hours', { hours, minutes: String(minutes).padStart(2, '0') });
+  if (minutes > 0) return t('unit.minutes', { minutes, seconds: String(seconds).padStart(2, '0') });
+  return t('unit.seconds', { value: seconds });
 }
 
 /** 数字加千分位，中文习惯用半角逗号。 */
@@ -193,7 +197,9 @@ export function renderNotification(input) {
     modelLabel = '',
     showSkills = true,
     showPlugins = false,
+    lang = 'zh',
   } = input;
+  const t = translator(lang);
 
   const usage = sumUsage(events, turn);
   const reply = lastReplyText(events, maxExcerptChars);
@@ -218,20 +224,20 @@ export function renderNotification(input) {
    * 两个插件可能同时装在同一个 profile 里、往同一个群发消息，版式不一致
    * 只会让人以为它们是两个不同的功能。
    */
-  const lines = [`**${statusBadge(reasonKind)}**　${reasonLabel(reasonKind)}`];
+  const lines = [`**${statusBadge(reasonKind, lang)}**　${reasonLabel(reasonKind, lang)}`];
 
   // 概要
-  lines.push('**📋 任务概要**');
+  lines.push(t('label.summary'));
   if (reply !== '') {
     for (const line of reply.split('\n').slice(0, 6)) {
       const trimmed = line.trim();
       if (trimmed !== '') lines.push(`> ${trimmed}`);
     }
   } else {
-    lines.push('> 本轮没有文字回复');
+    lines.push(t('body.noReply'));
   }
   if (tools.total > 0) {
-    lines.push(`🔧 **工具调用** ${tools.total} 次${tools.top ? `（${tools.top}）` : ''}`);
+    lines.push(`${t('label.tools')}${t('body.toolTimes', { count: tools.total })}${tools.top ? `（${tools.top}）` : ''}`);
   }
   /**
    * 技能/插件这两行**只要功能开着就始终出现**，没用就写「无」。
@@ -244,24 +250,33 @@ export function renderNotification(input) {
    * 开关关掉时仍然整行不出现：那是用户明确选择不要这个信息，不是「没有」。
    */
   if (showSkills === true) {
-    lines.push(`🧩 **技能** ${skills.length > 0 ? skills.join('、') : '无'}`);
+    lines.push(`${t('label.skills')} ${skills.length > 0 ? skills.join('、') : t('body.none')}`);
   }
   // 插件默认不显示：工具名到插件包的映射只能靠约定，猜错会被当真。
   if (showPlugins === true) {
-    lines.push(`📦 **插件** ${plugins.length > 0 ? plugins.join('、') : '无'}`);
+    lines.push(`${t('label.plugins')} ${plugins.length > 0 ? plugins.join('、') : t('body.none')}`);
   }
 
   // 耗时不再单独占行：贴在 token 标题行右侧。
-  lines.push(`**⏱️ 耗时** ${formatDuration(durationMs)}　**🔢 token 消耗**`);
+  lines.push(`${t('label.timing')} ${formatDuration(durationMs, lang)}　${t('label.tokens')}`);
   if (!usage.available) {
-    lines.push('> 本轮未提供用量数据');
+    lines.push(t('body.noUsage'));
   } else {
     lines.push(
-      `> 输入 ${formatNumber(usage.inputTokens)}　输出 ${formatNumber(usage.outputTokens)}`,
-      `> 合计 **${formatNumber(usage.totalTokens)}**${usage.cachedReadTokens > 0 ? `（含缓存命中 ${formatNumber(usage.cachedReadTokens)}）` : ''}`,
+      t('body.inputOutput', {
+        input: formatNumber(usage.inputTokens),
+        output: formatNumber(usage.outputTokens),
+      }),
+      t('body.total', { total: formatNumber(usage.totalTokens) })
+        + (usage.cachedReadTokens > 0
+          ? t('body.cached', { cached: formatNumber(usage.cachedReadTokens) })
+          : ''),
     );
     if (usage.missing.length > 0) {
-      lines.push(`> 注：上游未提供 ${usage.missing.join('、')} token 数`);
+      const fields = usage.missing
+        .map((f) => (f === '输入' ? t('unit.input') : f === '输出' ? t('unit.output') : f))
+        .join('、');
+      lines.push(t('body.missingUsage', { fields }));
     }
   }
 

@@ -51,6 +51,21 @@ window.__ModuleLoader__.load({
     const DEFAULT_COLOR = '#22c55e'
 
     /**
+     * 与 Host 侧 src/i18n.js 的 normalizeLang 同构。
+     *
+     * 客户端与 Host 是两个隔离的模块环境（client.js 走浏览器模块表，
+     * 不能 import Host 的文件）。两份实现必须一致，否则会出现「界面中文、
+     * 通知英文」这种对不上的情况。
+     */
+    const SUPPORTED_LANGS = ['zh', 'en']
+    function normalizeLang(raw) {
+      const value = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+      if (value === '') return 'zh'
+      const primary = value.split(/[-_]/)[0]
+      return SUPPORTED_LANGS.includes(primary) ? primary : 'en'
+    }
+
+    /**
      * 结局的取值与中文名。
      *
      * key 必须与 Host 侧 index.js 的 REASON_CHOICES / DEFAULT_REASONS 一致——
@@ -1320,9 +1335,49 @@ window.__ModuleLoader__.load({
      */
     const flashStore = createFlashStore()
 
+    /** 上一次同步给 Host 的语言，避免重复写盘。 */
+    let lastSyncedLang = null
+
     function apply(ctx) {
       const t = ctx.locale.bind(NS)
       ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'task-notify: dictionaries')
+
+      /**
+       * 把当前界面语言同步给 Host。
+       *
+       * 通知正文由 Host 渲染，而语言偏好只存在浏览器侧——Host 的
+       * `settings` 服务里没有这一项。所以只能由这里写进配置。
+       *
+       * 只在值真的变了时才写：语言切换低频，但订阅会在每次 dictionary
+       * 注册时也触发，不加判断会反复写盘。
+       */
+      ctx.effect(() => {
+        const sync = (locale) => {
+          const active = typeof locale === 'string' ? locale : locale?.active
+          const lang = normalizeLang(active)
+          if (lastSyncedLang === lang) return
+          lastSyncedLang = lang
+          void callApi('/settings', {
+            method: 'POST',
+            body: JSON.stringify({ path: ['lang'], value: lang }),
+          }).catch(() => {})
+        }
+        try {
+          sync(ctx.locale.getLocale())
+        } catch {
+          /* 拿不到就等下一次变化 */
+        }
+        const unsubscribe = ctx.locale.subscribe?.(() => {
+          try {
+            sync(ctx.locale.getLocale())
+          } catch {
+            /* 忽略 */
+          }
+        })
+        return () => {
+          try { unsubscribe?.() } catch { /* 已注销 */ }
+        }
+      }, 'task-notify: locale sync')
 
       // 事件流只开一条，跟着插件的生命周期开合。
       ctx.effect(

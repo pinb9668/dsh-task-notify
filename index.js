@@ -11,12 +11,17 @@
  *   3. 不给未实现的东西留假象 —— 微信通道没有凭据时如实回报「未配置」。
  */
 
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import z from '@deepseek-ai/schemastery';
 
 import { isChannelReady, sendToChannel } from './src/channels.js';
 import { renderNotification, statusBadge } from './src/render.js';
 import { createNoticeHub } from './src/notice-hub.js';
 import { starRepository } from './src/star.js';
+import { createConfigStore } from './src/config-store.js';
+import { normalizeLang } from './src/i18n.js';
 
 /**
  * 不声明 inject。
@@ -302,6 +307,11 @@ export function normalizeConfig(raw) {
     notifySubagents: config.notifySubagents === true,
     showSkills: config.showSkills !== false,
     showPlugins: config.showPlugins === true,
+    /**
+     * 通知正文的语言。Host 侧拿不到浏览器的语言偏好（它存在客户端），
+     * 所以由设置页在语言变化时写进配置；缺省 zh。
+     */
+    lang: normalizeLang(config.lang),
     sound: normalizeSound(config.sound),
     maxExcerptChars: Number.isSafeInteger(config.maxExcerptChars) && config.maxExcerptChars > 0
       ? config.maxExcerptChars
@@ -395,7 +405,27 @@ export function apply(ctx, rawConfig) {
    * 真正让改动生效的是 DSH 的 reconcile：普通字段会重启插件，`apply`
    * 拿到新的 config 重新挂载。这一层不需要自己缓存。
    */
-  const currentConfig = () => normalizeConfig(resolveConfig(rawConfig));
+  /**
+   * 配置存储：独立的 JSON 文件，不写回插件 config。
+   *
+   * **这是本插件最严重的一个 bug 的修复**：之前设置页写的是 profile patch
+   * 里本插件那一行的 config。卸载插件时那一行被删掉、重装时又从 bundle 自带
+   * 的 cordis.patch.yml 重新插入默认值——用户每升级一次，所有渠道配置就
+   * 丢一次。
+   *
+   * 落成 `~/.dsh/dsh-task-notify.json` 之后，插件怎么装卸都不碰它。
+   * 文件不存在时回落到 patch 里的 config，所以老用户的既有配置照样生效，
+   * 第一次在设置页保存后才迁到文件里。
+   */
+  const configStore = createConfigStore({
+    filePath: join(homedir(), '.dsh', 'dsh-task-notify.json'),
+    readPatchConfig: () => rawConfig ?? {},
+    // 注入归一化函数：它就在本文件里，从 config-store.js import 会循环引用。
+    normalize: normalizeConfig,
+    log,
+  });
+
+  const currentConfig = () => normalizeConfig(resolveConfig(configStore.read()));
 
   {
     const config = currentConfig();
@@ -477,6 +507,7 @@ export function apply(ctx, rawConfig) {
       modelLabel: modelLabelOf(session),
       showSkills: config.showSkills,
       showPlugins: config.showPlugins,
+      lang: config.lang,
     });
 
     // 先闪屏再发群：闪屏是本机的，不该等网络。deliver 里最长要等
@@ -629,46 +660,31 @@ export function apply(ctx, rawConfig) {
   };
 
   /**
-   * 把一个 { path, value } 写回配置。
+   * 把一个 { path, value } 写进配置文件。
    *
-   * path 形如 `['channels','wecom','webhook']`。写入走 configEditor，
-   * 它保留文件其余内容、校验候选值、并与其他配置改动串行化。
+   * path 形如 `['channels','wecom','webhook']`。
    *
-   * `current` 已经是 configEditor 自己 `structuredClone` 过的普通对象，
-   * 这里直接改它再返回即可。**不要**再克隆一次：这一层多一次克隆没有任何
-   * 收益，而一旦将来有人给 Config 加回 volatile 字段，它就会变成新的
-   * DataCloneError 来源——那正是之前「勾选框点不动」的根因。
+   * 写入落在 `~/.dsh/dsh-task-notify.json`，**不再走 configEditor**：
+   * 走 configEditor 等于写回 profile patch 里本插件那一行，而卸载插件时
+   * 那一行会被删掉、重装时又从 bundle 自带的 patch 重新插入默认值——
+   * 用户每升级一次就丢一次配置。那正是反复被报告的 bug。
+   *
+   * 副作用（正面的）：改配置不再让插件 reconcile。旧实现每次点勾选框都会
+   * 重启一次插件，通知流和闪动订阅跟着断一下。
    */
   const writeSetting = async (path, value) => {
     if (!Array.isArray(path) || path.length === 0) {
       throw new Error('path 必须是非空数组');
     }
-    const entry = ctx.fiber?.entry;
-    const editor = typeof ctx.get === 'function' ? ctx.get('configEditor') : undefined;
-    if (!entry || !editor || typeof editor.edit !== 'function') {
-      throw new Error('当前 profile 无法保存配置（找不到 configEditor）');
+    // 空数组一律拒绝：normalizeConfig 会把它回落成默认值，用户界面上
+    // 看到「一个都没勾」而实际仍在按默认通知，比报错更难查。
+    if (Array.isArray(value) && value.length === 0) {
+      throw new Error('不能把列表清空（会回落成默认值，看起来像没保存）');
     }
-
-    await editor.edit(entry, (current) => {
-      const next = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
-      // 逐层建对象，最后落值。
-      let cursor = next;
-      for (let index = 0; index < path.length - 1; index += 1) {
-        const key = path[index];
-        if (!cursor[key] || typeof cursor[key] !== 'object' || Array.isArray(cursor[key])) {
-          cursor[key] = {};
-        }
-        cursor = cursor[key];
-      }
-      // 空数组一律拒绝：normalizeConfig 会把它回落成默认值，用户界面上
-      // 看到「一个都没勾」而实际仍在按默认通知，比报错更难查。
-      if (Array.isArray(value) && value.length === 0) {
-        throw new Error('不能把列表清空（会回落成默认值，看起来像没保存）');
-      }
-      cursor[path[path.length - 1]] = value;
-      return next;
-    });
-
+    const result = configStore.setPath(path, value);
+    if (result.saved !== true) {
+      throw new Error(`配置写入文件失败：${result.detail ?? '未知原因'}`);
+    }
     return currentConfig();
   };
 

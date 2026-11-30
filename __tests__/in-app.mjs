@@ -30,6 +30,26 @@ import {
 } from '../index.js';
 import { createNoticeHub } from '../src/notice-hub.js';
 
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/**
+ * 配置落在 ~/.dsh/dsh-task-notify.json，与插件安装位置无关。
+ * 用例之间必须各自有干净的 HOME，否则前一个用例写下的配置会串到后一个。
+ */
+let sandboxHome;
+function isolateHome() {
+  sandboxHome = mkdtempSync(join(tmpdir(), 'tn-inapp-'));
+  process.env.HOME = sandboxHome;
+}
+function cleanupHome() {
+  if (sandboxHome !== undefined) {
+    try { rmSync(sandboxHome, { recursive: true, force: true }) } catch { /* 忽略 */ }
+    sandboxHome = undefined;
+  }
+}
+
 let failures = 0;
 const queue = [];
 const test = (name, fn) => queue.push({ name, fn });
@@ -43,6 +63,8 @@ async function run() {
       failures += 1;
       console.log(`✗ ${name}`);
       console.log(`  ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      cleanupHome();
     }
   }
   console.log(failures === 0 ? '\n全部通过' : `\n${failures} 项失败`);
@@ -348,6 +370,7 @@ test('注册了 /events 事件流与 /flash 预览两条精确路由', () => {
 });
 
 test('没开启 inApp 时回合结束不广播', async () => {
+  isolateHome();
   const { ctx, handlers, routes } = fakeCtx();
   apply(ctx, { enabled: true, channels: {}, inApp: { enabled: false } });
 
@@ -365,6 +388,7 @@ test('没开启 inApp 时回合结束不广播', async () => {
 });
 
 test('开启 inApp 后回合结束真的广播一条 flash 帧，参数取自配置', async () => {
+  isolateHome();
   const { ctx, handlers, routes } = fakeCtx();
   apply(ctx, {
     enabled: true,
@@ -392,6 +416,7 @@ test('开启 inApp 后回合结束真的广播一条 flash 帧，参数取自配
 });
 
 test('总开关关掉时，即使 inApp 开着也不广播', async () => {
+  isolateHome();
   const { ctx, handlers, routes } = fakeCtx();
   apply(ctx, {
     enabled: false,
@@ -474,6 +499,7 @@ test('没有 webServer 时插件照常返回，只是没有路由', () => {
 });
 
 test('宿主主动 flash() 在开启时能把事件送到已连接的页面', () => {
+  isolateHome();
   const { ctx, routes } = fakeCtx();
   const handle = apply(ctx, {
     channels: {},
