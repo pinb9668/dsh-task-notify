@@ -290,15 +290,24 @@ function fakeCtx() {
         return () => {};
       },
       logger: { info: () => {}, warn: () => {} },
-      get: (name) =>
-        name === 'webServer'
-          ? {
-              register: (options) => {
-                routes.push(options);
-                return () => {};
-              },
-            }
-          : undefined,
+      // 路由现在通过 ctx.inject(['webServer'], …) 挂：插件加载时 webServer
+      // 还没发布，一次性 ctx.get 会拿到 undefined，整块路由被跳过。
+      // 这里同时提供 get（模拟旧行为下的 undefined）和 inject。
+      get: () => undefined,
+      inject: (deps, callback) => {
+        if (!deps.includes('webServer')) return;
+        callback({
+          webServer: {
+            register: (options) => {
+              routes.push(options);
+              return () => {};
+            },
+          },
+          effect: (fn) => {
+            try { fn() } catch { /* 测试环境不需要 */ }
+          },
+        });
+      },
       effect: (fn) => {
         const cleanup = fn();
         return typeof cleanup === 'function' ? cleanup : () => {};

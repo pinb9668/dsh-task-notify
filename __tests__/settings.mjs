@@ -239,14 +239,18 @@ test('Host 注册两条精确的 API 路由（settings + test），且 settings 
   const ctx = {
     on: () => () => {},
     logger: { info: () => {}, warn: () => {} },
-    get: (name) => {
-      if (name !== 'webServer') return undefined;
-      return {
-        register: (options) => {
-          registrations.push(options);
-          return () => {};
+    get: () => undefined,
+    inject: (deps, cb) => {
+      if (!deps.includes('webServer')) return;
+      cb({
+        webServer: {
+          register: (options) => {
+            registrations.push(options);
+            return () => {};
+          },
         },
-      };
+        effect: (fn) => { try { fn() } catch { /* 测试环境 */ } },
+      });
     },
     effect: (fn) => fn(),
   };
@@ -276,10 +280,15 @@ test('GET /api/task-notify/settings 返回当前配置', async () => {
   const ctx = {
     on: () => () => {},
     logger: { info: () => {}, warn: () => {} },
-    get: (name) =>
-      name === 'webServer'
-        ? { register: (o) => { registrations.push(o); return () => {}; } }
-        : undefined,
+    // 路由走 ctx.inject(['webServer'], …)：插件加载时该服务还没发布。
+    get: () => undefined,
+    inject: (deps, cb) => {
+      if (!deps.includes('webServer')) return;
+      cb({
+        webServer: { register: (o) => { registrations.push(o); return () => {}; } },
+        effect: (fn) => { try { fn() } catch { /* 测试环境 */ } },
+      });
+    },
     effect: (fn) => fn(),
   };
   apply(ctx, { channels: { wecom: { enabled: true, webhook: 'https://x' } } });
@@ -307,10 +316,14 @@ test('POST /api/task-notify/test 真的发通知并回报', async () => {
     const ctx = {
       on: () => () => {},
       logger: { info: () => {}, warn: () => {} },
-      get: (name) =>
-        name === 'webServer'
-          ? { register: (o) => { registrations.push(o); return () => {}; } }
-          : undefined,
+      get: () => undefined,
+      inject: (deps, cb) => {
+        if (!deps.includes('webServer')) return;
+        cb({
+          webServer: { register: (o) => { registrations.push(o); return () => {}; } },
+          effect: (fn) => { try { fn() } catch { /* 测试环境 */ } },
+        });
+      },
       effect: (fn) => fn(),
     };
     apply(ctx, { channels: { wecom: { enabled: true, webhook: 'https://qyapi.weixin.qq.com/hook' } } });

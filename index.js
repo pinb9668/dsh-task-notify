@@ -692,10 +692,22 @@ export function apply(ctx, rawConfig) {
     response.end(JSON.stringify(payload));
   };
 
-  // 用 ctx.get 而不是 ctx.webServer 直取：直取需要声明 `inject = ['webServer']`，
-  // 那会让插件在没有 web 服务的 profile 里停在 pending。
-  const server = typeof ctx.get === 'function' ? ctx.get('webServer') : undefined;
-  if (server && typeof server.register === 'function') {
+  /**
+   * 路由必须用 `ctx.inject(['webServer'], …)` 挂，不能在 apply 时 `ctx.get` 一次。
+   *
+   * **这是一个真实踩过的 bug**：插件在浏览器半身之前加载，此时 `ctx.get('webServer')`
+   * 拿到的是 `undefined`，`if (server …)` 整块被跳过，`/api/task-notify/*` 全部
+   * 不注册。请求于是落到宿主 `/api` 前缀那条鉴权路由上，设置页看到的是
+   * 「读取配置失败：HTTP 404/401」，而插件日志里一句错都没有——因为它从来没
+   * 尝试注册过。
+   *
+   * `ctx.inject` 的语义正是「等这些服务就绪再跑回调」，服务被替换时还会重跑。
+   * 用回调而不是直接 `inject = ['webServer']` 声明，是为了让没有 web 服务的
+   * profile（headless）里插件仍然照常工作，只是没有设置页。
+   */
+  ctx.inject?.(['webServer'], (scoped) => {
+    const server = scoped?.webServer;
+    if (!server || typeof server.register !== 'function') return;
     const registerRoute = (path, handler) => {
       try {
         ctx.effect?.(() =>
@@ -883,7 +895,7 @@ export function apply(ctx, rawConfig) {
       });
       json(response, 200, { ok: delivered > 0, viewers: delivered, settings: preview });
     });
-  }
+  });
 
   return {
     dispose,

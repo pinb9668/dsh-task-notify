@@ -299,15 +299,29 @@ test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴�
   );
 });
 
-test('渠道顺序：飞书、钉钉在前，企业微信、微信在后', async () => {
+test('渠道顺序：稳定的四个在前，实验性的在后', async () => {
   const source = await readFile(clientPath, 'utf8');
-  const order = ['飞书', '钉钉', '企业微信', '微信'].map((name) => {
-    const index = source.indexOf(`'${name}',`);
-    assert.ok(index > 0, `找不到渠道 ${name}`);
-    return index;
-  });
+  // 显示名可能带「（实验功能）」后缀，所以按前缀匹配。
+  const order = ['飞书', '钉钉', '企业微信', '微信', 'Telegram', 'Slack', 'Discord', 'QQ 机器人', '邮件']
+    .map((name) => {
+      const index = source.indexOf(`'${name}`);
+      assert.ok(index > 0, `找不到渠道 ${name}`);
+      return index;
+    });
   for (let i = 1; i < order.length; i += 1) {
-    assert.ok(order[i] > order[i - 1], '渠道顺序应为 飞书 → 钉钉 → 企业微信 → 微信');
+    assert.ok(order[i] > order[i - 1], '渠道顺序应与定义顺序一致');
+  }
+});
+
+test('新增渠道的标题都带「（实验功能）」后缀', async () => {
+  const source = await readFile(clientPath, 'utf8');
+  for (const name of ['微信（实验功能）', '企业微信（实验功能）', 'Telegram（实验功能）',
+    'Slack（实验功能）', 'Discord（实验功能）', 'QQ 机器人（实验功能）', '邮件（SMTP）（实验功能）']) {
+    assert.ok(source.includes(`'${name}'`), `渠道标题应为「${name}」`);
+  }
+  // 稳定的三个不加后缀，避免让老用户以为它们不可靠。
+  for (const name of ['飞书', '钉钉']) {
+    assert.ok(source.includes(`'${name}',`), `渠道「${name}」不该带实验后缀`);
   }
 });
 
