@@ -327,6 +327,35 @@ test('新增渠道的标题都带「（实验功能）」后缀', async () => {
 
 /* ------------------------ DSH 内部通知 ------------------------ */
 
+test('「点个 star 吧」用渐变而不是幽灵样式', async () => {
+  const source = await readFile(clientPath, 'utf8');
+  assert.ok(/\.tn-btn-star\s*\{[^}]*linear-gradient\(/.test(source), 'star 按钮应用渐变');
+  assert.ok(/\.tn-btn-star\s*\{[^}]*color:\s*#fff/.test(source), '渐变色上应当配白字');
+  const uses = (source.match(/className: 'tn-btn-star'/g) ?? []).length;
+  assert.equal(uses, 1, 'star 渐变类只应给一个按钮用');
+  // 其它按钮保持幽灵样式，不被这次改动静默改掉。
+  assert.ok(source.includes("className: 'tn-btn-ghost', onClick: runPreview"), '「闪一下试试」应保持幽灵样式');
+  assert.ok(source.includes("className: 'tn-btn-ghost', onClick: runSoundTest"), '「试听声音」应保持幽灵样式');
+});
+
+test('star 按钮渐变上的白字达 WCAG AA', async () => {
+  const source = await readFile(clientPath, 'utf8');
+  const m = source.match(/linear-gradient\(135deg,([^)]*)\)/);
+  assert.ok(m, '找不到 star 按钮的渐变定义');
+  const stops = [...m[1].matchAll(/#[0-9a-f]{6}/gi)].map((x) => x[0]);
+  assert.ok(stops.length >= 2, '渐变至少要有两个停靠点');
+  const lum = (hex) => {
+    const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const lin = rgb.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  };
+  for (const hex of stops) {
+    const [l1, l2] = [lum('#ffffff'), lum(hex)].sort((x, y) => y - x);
+    const ratio = (l1 + 0.05) / (l2 + 0.05);
+    assert.ok(ratio >= 4.5, `${hex} 上的白字对比度只有 ${ratio.toFixed(2)}:1`);
+  }
+});
+
 test('闪动覆层注册到 shell.overlay，用自己的 id，不吃鼠标事件', async () => {
   const { plugin } = await loadClient();
 
