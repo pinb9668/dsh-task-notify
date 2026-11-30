@@ -24,6 +24,12 @@
         # 子代理会话默认不通知，避免内部子任务刷屏。
         notifySubagents: false
 
+        # 通知里显示本次用到的技能（取自 skill 工具的参数，准确）。
+        showSkills: true
+        # 显示插件。DSH 不记录工具归属哪个插件，这里靠工具名反推，
+        # 可能漏报或报错，所以默认关。
+        showPlugins: false
+
         # 通知正文里回复摘要的最大字数（超出截断）。
         maxExcerptChars: 400
 

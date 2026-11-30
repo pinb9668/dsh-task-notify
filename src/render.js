@@ -191,12 +191,16 @@ export function renderNotification(input) {
     turn,
     maxExcerptChars = 400,
     modelLabel = '',
+    showSkills = true,
+    showPlugins = false,
   } = input;
 
   const usage = sumUsage(events, turn);
   const reply = lastReplyText(events, maxExcerptChars);
   const tools = toolSummary(events, turn);
-  const skills = skillNames(events, turn);
+  // 开关在这里判一次，取不到自然就不渲染——与 llm-gateway 同一套判断。
+  const skills = showSkills ? skillNames(events, turn) : [];
+  const plugins = showPlugins ? pluginNamesOf(toolNamesUsed(events, turn)) : [];
   const title = sessionTitle(events);
 
   /**
@@ -234,6 +238,10 @@ export function renderNotification(input) {
   if (skills.length > 0) {
     lines.push(`🧩 **技能** ${skills.join('、')}`);
   }
+  // 插件默认不显示：工具名到插件包的映射只能靠约定，猜错会被当真。
+  if (plugins.length > 0) {
+    lines.push(`📦 **插件** ${plugins.join('、')}`);
+  }
 
   // 耗时不再单独占行：贴在 token 标题行右侧。
   lines.push(`**⏱️ 耗时** ${formatDuration(durationMs)}　**🔢 token 消耗**`);
@@ -251,4 +259,57 @@ export function renderNotification(input) {
 
   const titleLine = modelLabel ? `${title} · ${modelLabel}` : title;
   return { title: titleLine, body: lines.join('\n') };
+}
+
+
+/* ------------------------------------------------------------------ *
+ * 插件（可选，默认关）
+ * ------------------------------------------------------------------ */
+
+/**
+ * 工具名 → 插件包的保守映射。
+ *
+ * **这是全文件唯一一处「猜」**，所以默认关闭（见 index.js 的 showPlugins）。
+ *
+ * 为什么只能猜：DSH 的 `tools.register()` 不记录注册者，会话事件里也没有
+ * 插件字段。要精确回答「用了哪个插件」只能改 DSH 核心，那不是插件该做的事。
+ *
+ * 所以这里只收录**工具名与插件一一对应、且改名会在上游立刻暴露**的几项：
+ *   · 只认明确的前缀/全名，不做模糊匹配；
+ *   · 内置工具（bash/read/edit/…）一律不在此表，绝不会被错认成插件；
+ *   · 匹配不上就返回空，宁可不显示，也不写一个错的包名。
+ *
+ * 与 @morgan9668/dsh-llm-gateway 的 src/notify/render.js 逐字一致。
+ */
+const TOOL_PLUGIN_HINTS = [
+  { prefix: 'web_', pkg: 'dsh-web-search-pro' },
+  { prefix: 'browser_', pkg: '@anweat/dsh-browser' },
+  { prefix: 'gh_', pkg: '@perrylink/dsh-github' },
+  { names: ['pr_create', 'pr_merge', 'pr_update', 'issue_open', 'issue_comment', 'issue_close', 'review_post'], pkg: '@perrylink/dsh-github' },
+  { names: ['workflow'], pkg: '@deepseek-ai/dsh-workflow-ptc' },
+];
+
+/** 从一堆工具名里反推插件包名（保守，匹配不上就不返回）。 */
+export function pluginNamesOf(toolNames) {
+  const found = new Set();
+  for (const name of Array.isArray(toolNames) ? toolNames : []) {
+    if (typeof name !== 'string' || name === '') continue;
+    for (const hint of TOOL_PLUGIN_HINTS) {
+      if (hint.names !== undefined && hint.names.includes(name)) { found.add(hint.pkg); continue }
+      if (hint.prefix !== undefined && name.startsWith(hint.prefix)) found.add(hint.pkg);
+    }
+  }
+  return [...found];
+}
+
+/** 本轮调用过的所有工具名（去重）。插件映射的输入。 */
+export function toolNamesUsed(events, turn) {
+  const names = new Set();
+  for (const event of events) {
+    if (event?.type !== 'tool/call') continue;
+    if (turn !== undefined && event?.data?.turn !== undefined && event.data.turn !== turn) continue;
+    const name = event?.data?.name;
+    if (typeof name === 'string' && name !== '') names.add(name);
+  }
+  return [...names];
 }

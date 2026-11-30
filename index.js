@@ -189,6 +189,16 @@ export const Config = z.object({
   enabled: z.boolean().default(true),
   reasons: z.array(z.string()).default(DEFAULT_REASONS),
   notifySubagents: z.boolean().default(false),
+  /**
+   * 通知里是否显示「技能 / 插件」。与 @morgan9668/dsh-llm-gateway 同名同语义，
+   * 两个插件的设置页因此可以一模一样。
+   *
+   * 技能默认开：名字取自 `skill` 工具自己的参数，准确。
+   * 插件默认关：DSH 的工具注册不记录归属插件，只能靠工具名约定反推，
+   * 猜错会被当成事实——让用户自己决定要不要承担这个不确定。
+   */
+  showSkills: z.boolean().default(true),
+  showPlugins: z.boolean().default(false),
   maxExcerptChars: z.number().min(50).max(2000).default(400),
   timeoutMs: z.number().min(1000).max(30000).default(8000),
   /**
@@ -250,6 +260,8 @@ export function normalizeConfig(raw) {
       ? config.reasons.filter((entry) => typeof entry === 'string')
       : DEFAULT_REASONS,
     notifySubagents: config.notifySubagents === true,
+    showSkills: config.showSkills !== false,
+    showPlugins: config.showPlugins === true,
     maxExcerptChars: Number.isSafeInteger(config.maxExcerptChars) && config.maxExcerptChars > 0
       ? config.maxExcerptChars
       : 400,
@@ -388,6 +400,8 @@ export function apply(ctx, rawConfig) {
       turn,
       maxExcerptChars: config.maxExcerptChars,
       modelLabel: modelLabelOf(session),
+      showSkills: config.showSkills,
+      showPlugins: config.showPlugins,
     });
 
     // 先闪屏再发群：闪屏是本机的，不该等网络。deliver 里最长要等
@@ -546,6 +560,11 @@ export function apply(ctx, rawConfig) {
           cursor[key] = {};
         }
         cursor = cursor[key];
+      }
+      // 空数组一律拒绝：normalizeConfig 会把它回落成默认值，用户界面上
+      // 看到「一个都没勾」而实际仍在按默认通知，比报错更难查。
+      if (Array.isArray(value) && value.length === 0) {
+        throw new Error('不能把列表清空（会回落成默认值，看起来像没保存）');
       }
       cursor[path[path.length - 1]] = value;
       return next;

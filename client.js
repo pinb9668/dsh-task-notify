@@ -51,6 +51,20 @@ window.__ModuleLoader__.load({
     const DEFAULT_COLOR = '#22c55e'
 
     /**
+     * 结局的取值与中文名。
+     *
+     * key 必须与 Host 侧 index.js 的 REASON_CHOICES / DEFAULT_REASONS 一致——
+     * 那边只有 key，这里补上给人看的字。
+     */
+    const REASON_LABELS = [
+      ['completed', '完成'],
+      ['error', '失败'],
+      ['blocked', '被阻塞'],
+      ['max-tokens', '超长截断'],
+      ['aborted', '被中止'],
+    ]
+
+    /**
      * 与 Host 侧 normalizeColor 同构的颜色收敛。
      *
      * 客户端也要有一份，因为「输入框里正在打的值」还没经过服务端，
@@ -268,6 +282,9 @@ window.__ModuleLoader__.load({
 /* 按钮推到最右：auto 外边距比 space-between 稳——横排时它吃掉所有余量，
    折行后也仍然是右对齐，不会忽然跑到中间去。 */
 .tn-toolbar > .tn-btn { margin-left: auto; }
+
+/* 结局勾选：一行排开，窄侧栏自动折行。 */
+.tn-sources { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 
 /* ── DSH 内部通知 ──────────────────────────────────────────────── */
 
@@ -870,10 +887,74 @@ window.__ModuleLoader__.load({
             disabled: saving,
             onChange: value => setPath(['notifySubagents'], value),
           }),
+          // 与 @morgan9668/dsh-llm-gateway 的设置页保持同样的两个开关、同样的
+          // 默认值：两个插件可能装在同一个 profile 里，同一个「显示技能」在
+          // 两边一个开一个关，用户会以为是 bug。
+          h(Toggle, {
+            label: '显示技能',
+            title: '取自 skill 工具自己声明的名称，准确；没用技能时不显示',
+            checked: settings.showSkills !== false,
+            disabled: saving,
+            onChange: value => setPath(['showSkills'], value),
+          }),
+          h(Toggle, {
+            label: '显示插件',
+            // 这是全插件唯一靠推断的字段，必须讲清楚，不能让人以为它是
+            // DSH 报出来的事实。
+            title: '默认关。DSH 的工具注册不记录归属插件，这里按工具名约定反推，插件改版换了工具名可能漏报或报错',
+            checked: settings.showPlugins === true,
+            disabled: saving,
+            onChange: value => setPath(['showPlugins'], value),
+          }),
           h(
             'button',
             { className: 'tn-btn', onClick: runTest, disabled: testing },
             testing ? '发送中…' : '发送测试',
+          ),
+        ),
+
+        // ── 通知哪些结局 ────────────────────────────────────────────
+        // Host 侧一直有这个字段、也一直按它过滤，但页面里没有控件。于是
+        // 「我明明开着，被打断的那个任务却没收到通知」完全无从下手——
+        // 用户不会想到去翻 YAML 才知道 aborted 默认不在名单里。
+        h(
+          'div',
+          { className: 'tn-block' },
+          h(
+            'div',
+            { className: 'tn-head' },
+            h('span', { className: 'tn-name' }, '通知这些结局'),
+            h(
+              'span',
+              { className: 'tn-badge' },
+              `${(Array.isArray(settings.reasons) ? settings.reasons : []).length} / ${REASON_LABELS.length} 已选`,
+            ),
+          ),
+          h('p', { className: 'tn-hint' }, '默认只报完成、失败、被阻塞。至少保留一项，否则永远不会通知。'),
+          h(
+            'div',
+            { className: 'tn-sources' },
+            ...REASON_LABELS.map(([key, label]) =>
+              h(Toggle, {
+                key,
+                label,
+                checked: Array.isArray(settings.reasons) && settings.reasons.includes(key),
+                disabled: saving,
+                onChange: value => {
+                  const current = Array.isArray(settings.reasons) ? settings.reasons : []
+                  const next = value
+                    ? [...current.filter(k => k !== key), key]
+                    : current.filter(k => k !== key)
+                  // 一个都不留会让插件永远不通知、又不报错——比报错更难查。
+                  // Host 侧空数组会回落成默认值，这里也挡住并给出提示。
+                  if (next.length === 0) {
+                    setSaveMsg('至少要保留一个结局，否则永远不会通知。')
+                    return
+                  }
+                  setPath(['reasons'], next)
+                },
+              }),
+            ),
           ),
         ),
 

@@ -260,7 +260,18 @@ test('启用通知 / 子代理 / 发送测试 三个控件同一行，按钮贴�
 
   assert.ok(toolbarBody.includes("setPath(['enabled'], value)"), '「启用通知」应在顶栏里');
   assert.ok(toolbarBody.includes("setPath(['notifySubagents'], value)"), '「子代理」应在顶栏里');
+  assert.ok(toolbarBody.includes("setPath(['showSkills'], value)"), '「显示技能」应在顶栏里');
+  assert.ok(toolbarBody.includes("setPath(['showPlugins'], value)"), '「显示插件」应在顶栏里');
   assert.ok(toolbarBody.includes('tn-btn'), '「发送测试」应在顶栏里');
+
+  // 技能默认开、插件默认关：两个默认值必须与 llm-gateway 一致，否则同一个
+  // 「显示技能」在两个插件里一个开一个关，用户会以为是 bug。
+  assert.ok(toolbarBody.includes("settings.showSkills !== false"), '「显示技能」默认应开');
+  assert.ok(toolbarBody.includes("settings.showPlugins === true"), '「显示插件」默认应关');
+
+  // 结局勾选：Host 的 reasons 一直存在却一直没有界面。
+  assert.ok(source.includes("setPath(['reasons'], next)"), '「通知这些结局」要能写回配置');
+  assert.ok(source.includes('通知这些结局'), '结局勾选块要有标题');
 
   // 顺序：启用通知 → 子代理 → 发送测试
   const order = [
