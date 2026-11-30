@@ -331,11 +331,35 @@ test('「点个 star 吧」用渐变而不是幽灵样式', async () => {
   const source = await readFile(clientPath, 'utf8');
   assert.ok(/\.tn-btn-star\s*\{[^}]*linear-gradient\(/.test(source), 'star 按钮应用渐变');
   assert.ok(/\.tn-btn-star\s*\{[^}]*color:\s*#fff/.test(source), '渐变色上应当配白字');
-  const uses = (source.match(/className: 'tn-btn-star'/g) ?? []).length;
-  assert.equal(uses, 1, 'star 渐变类只应给一个按钮用');
+  // 两个渲染分支（错误态 / 正常态）各一个按钮，都应当用渐变类。
+  // 断言「用渐变类的按钮数」与「star 按钮总数」一致，且没有别的按钮误用。
+  const starUses = (source.match(/className: 'tn-btn-star'/g) ?? []).length;
+  // 只数 JSX 里的按钮文案，不算注释里的说明文字。
+  const starLabels = (source.match(/'★ 点个 star 吧'/g) ?? []).length;
+  assert.equal(starUses, starLabels, '每个 star 按钮都该用渐变类');
+  assert.ok(starUses >= 1, '至少要有一个 star 按钮');
   // 其它按钮保持幽灵样式，不被这次改动静默改掉。
   assert.ok(source.includes("className: 'tn-btn-ghost', onClick: runPreview"), '「闪一下试试」应保持幽灵样式');
   assert.ok(source.includes("className: 'tn-btn-ghost', onClick: runSoundTest"), '「试听声音」应保持幽灵样式');
+});
+
+test('star 按钮在正常渲染分支里，不只是错误分支', async () => {
+  // 回归：上一版只把按钮加进了 `if (error !== '')` 的错误分支，
+  // 配置读得到时按钮根本不出现——用户看到的就是「设置页没有这个按钮」。
+  const source = await readFile(clientPath, 'utf8');
+  const errorBranch = source.indexOf("if (error !== '') {");
+  const normalHeader = source.indexOf("{ className: 'tn-header' }");
+  assert.ok(errorBranch > 0 && normalHeader > 0, '找不到两个分支');
+  assert.ok(
+    normalHeader > errorBranch,
+    '正常渲染分支应当在错误分支之后（先判错误，再渲染正常页）',
+  );
+  // 正常分支里必须有按钮。
+  const normalSection = source.slice(normalHeader);
+  assert.ok(
+    normalSection.includes("className: 'tn-btn-star'"),
+    'star 按钮必须在正常渲染分支的标题行里',
+  );
 });
 
 test('star 按钮渐变上的白字达 WCAG AA', async () => {

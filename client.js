@@ -1055,7 +1055,25 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'tn-header' },
-          h('p', { className: 'tn-title' }, '任务完成通知'),
+          // 标题行：左边标题，右边「点个 star 吧」。
+          // 注意：这个按钮必须在**正常渲染**这条分支里。上一版只加进了
+          // `if (error !== '')` 的错误分支，于是配置读得到时按钮根本不出现
+          // ——那正是「设置页看不到按钮」的原因。
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } },
+            h('p', { className: 'tn-title', style: { flex: '1 1 auto', minWidth: 0, margin: 0 } }, '任务完成通知'),
+            h(
+              'button',
+              {
+                className: 'tn-btn-star',
+                onClick: runStar,
+                disabled: starring,
+                title: '用本机 GitHub 凭据给这个仓库点星，然后打开仓库页',
+              },
+              starring ? '★ 处理中…' : '★ 点个 star 吧',
+            ),
+          ),
           h(
             'p',
             { className: 'tn-sub' },
