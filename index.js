@@ -16,6 +16,7 @@ import z from '@deepseek-ai/schemastery';
 import { isChannelReady, sendToChannel } from './src/channels.js';
 import { renderNotification, statusBadge } from './src/render.js';
 import { createNoticeHub } from './src/notice-hub.js';
+import { starRepository } from './src/star.js';
 
 /**
  * 不声明 inject。
@@ -35,6 +36,15 @@ import { createNoticeHub } from './src/notice-hub.js';
  * 与 @morgan9668/dsh-llm-gateway 的 DEFAULT_REASONS 保持一致。
  */
 const DEFAULT_REASONS = ['completed', 'error', 'blocked', 'max-tokens'];
+
+/**
+ * 「点个 star」按钮调的仓库。
+ *
+ * 写死成常量、不接受请求参数：这个端点会拿到用户的 GitHub token，
+ * 若仓库地址可由请求方指定，它就变成「用你的账号给任意仓库点星」。
+ * 与 package.json 的 `repository` 保持一致（有测试守着）。
+ */
+const STAR_REPO = 'pinb9668/dsh-task-notify';
 
 /**
  * DSH 内部通知（界面闪动）的取值边界。
@@ -319,6 +329,40 @@ export function normalizeConfig(raw) {
         enabled: channels.dingtalk?.enabled === true,
         webhook: pickString(channels.dingtalk?.webhook),
         secret: pickString(channels.dingtalk?.secret),
+      },
+      // 以下五个与 @morgan9668/dsh-llm-gateway 同名同结构：
+      // 两个插件往同一批群发消息，渠道能力不一致会让用户以为其中一个坏了。
+      telegram: {
+        enabled: channels.telegram?.enabled === true,
+        botToken: pickString(channels.telegram?.botToken),
+        chatId: pickString(channels.telegram?.chatId),
+      },
+      slack: {
+        enabled: channels.slack?.enabled === true,
+        webhook: pickString(channels.slack?.webhook),
+        botToken: pickString(channels.slack?.botToken),
+        channel: pickString(channels.slack?.channel),
+      },
+      discord: {
+        enabled: channels.discord?.enabled === true,
+        webhook: pickString(channels.discord?.webhook),
+      },
+      qq: {
+        enabled: channels.qq?.enabled === true,
+        appId: pickString(channels.qq?.appId),
+        appSecret: pickString(channels.qq?.appSecret),
+        openid: pickString(channels.qq?.openid),
+        groupOpenid: pickString(channels.qq?.groupOpenid),
+      },
+      email: {
+        enabled: channels.email?.enabled === true,
+        host: pickString(channels.email?.host),
+        port: Number.isInteger(channels.email?.port) ? channels.email.port : 465,
+        secure: typeof channels.email?.secure === 'boolean' ? channels.email.secure : undefined,
+        user: pickString(channels.email?.user),
+        pass: pickString(channels.email?.pass),
+        from: pickString(channels.email?.from),
+        to: pickString(channels.email?.to),
       },
     },
   };
@@ -767,6 +811,27 @@ export function apply(ctx, rawConfig) {
         preview: true,
       });
       json(response, 200, { ok: delivered > 0, viewers: delivered, volume });
+    });
+
+    /**
+     * 「点个 star」：用本机 GitHub 凭据给本插件的仓库点星。
+     *
+     * token 只在这次调用里用，不返回给浏览器、不写日志、不落盘。
+     */
+    registerRoute(`${API_PREFIX}/star`, async (request, response) => {
+      if (request.method === 'OPTIONS') {
+        response.writeHead(204, { allow: 'POST, OPTIONS', 'cache-control': 'no-store' });
+        response.end();
+        return;
+      }
+      if (request.method !== 'POST') {
+        json(response, 405, { error: '只接受 POST' });
+        return;
+      }
+      const result = await starRepository({ ownerRepo: STAR_REPO, log });
+      if (result.ok) log(`已${result.already ? '点过' : '点'} star：${STAR_REPO}`);
+      else log(`点星失败：${result.detail ?? '未知原因'}`);
+      json(response, 200, { ...result, repo: STAR_REPO });
     });
 
     // 发送测试通知

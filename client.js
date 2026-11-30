@@ -696,6 +696,8 @@ window.__ModuleLoader__.load({
       const [previewMsg, setPreviewMsg] = useState('')
       const [soundTesting, setSoundTesting] = useState(false)
       const [soundMsg, setSoundMsg] = useState('')
+      const [starring, setStarring] = useState(false)
+      const [starMsg, setStarMsg] = useState('')
 
       const load = useCallback(async () => {
         try {
@@ -785,6 +787,33 @@ window.__ModuleLoader__.load({
        * 和闪动预览同理——用户站在设置页上，需要先听到才知道该不该开。
        * 它不看开关状态，也不落盘。
        */
+      /**
+       * 「点个 star」：让 Host 用本机 GitHub 凭据点星，然后打开仓库页。
+       *
+       * 顺序：先点星、再开页面。反过来的话新标签页会抢走焦点，用户看不到
+       * 「已点过 / 已点上 / 失败」这些回执。无论成功与否都打开页面——用户
+       * 至少还能自己点那个 Star 按钮。
+       */
+      const runStar = useCallback(async () => {
+        setStarring(true)
+        setStarMsg('')
+        try {
+          const data = await callApi('/star', { method: 'POST' })
+          if (data?.already) setStarMsg('这个仓库你之前已经点过了，谢谢！')
+          else if (data?.ok) setStarMsg(`已用「${data.source ?? '本机凭据'}」点星，谢谢！`)
+          else setStarMsg(data?.detail ?? '点星失败')
+        } catch (e) {
+          setStarMsg(`点星失败：${e.message}`)
+        } finally {
+          setStarring(false)
+          try {
+            window.open('https://github.com/pinb9668/dsh-task-notify', '_blank', 'noopener')
+          } catch {
+            /* 弹窗被拦截就算了，回执里已经有结论 */
+          }
+        }
+      }, [])
+
       const runSoundTest = useCallback(async () => {
         setSoundTesting(true)
         setSoundMsg('')
@@ -810,7 +839,21 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { className: 'tn-card' },
-          h('p', { className: 'tn-title' }, '任务完成通知'),
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'flex-start', gap: 12 } },
+            h('p', { className: 'tn-title', style: { flex: '1 1 auto', minWidth: 0, margin: 0 } }, '任务完成通知'),
+            h(
+              'button',
+              {
+                className: 'tn-btn-ghost',
+                onClick: runStar,
+                disabled: starring,
+                title: '用本机 GitHub 凭据给这个仓库点星，然后打开仓库页',
+              },
+              starring ? '★ 处理中…' : '★ 点个 star 吧',
+            ),
+          ),
           h('p', { className: 'tn-status tn-bad' }, error),
         )
       }
@@ -829,12 +872,22 @@ window.__ModuleLoader__.load({
       const feishu = channels.feishu ?? {}
       const dingtalk = channels.dingtalk ?? {}
       const wechat = channels.wechat ?? {}
+      const telegram = channels.telegram ?? {}
+      const slack = channels.slack ?? {}
+      const discord = channels.discord ?? {}
+      const qq = channels.qq ?? {}
+      const email = channels.email ?? {}
 
       const readyCount = [
         wecom.enabled && wecom.webhook,
         feishu.enabled && feishu.webhook,
         dingtalk.enabled && dingtalk.webhook,
         wechat.enabled && (wechat.serverchanSendKey || wechat.wxpusherAppToken),
+        telegram.enabled && telegram.botToken && telegram.chatId,
+        slack.enabled && (slack.webhook || (slack.botToken && slack.channel)),
+        discord.enabled && discord.webhook,
+        qq.enabled && qq.appId && qq.appSecret && (qq.openid || qq.groupOpenid),
+        email.enabled && email.host && email.user && email.pass && email.to,
       ].filter(Boolean).length
 
       const inApp = settings.inApp ?? {}
@@ -1126,6 +1179,69 @@ window.__ModuleLoader__.load({
           ],
         ),
 
+        channelBlock(
+          'Telegram',
+          'telegram',
+          telegram,
+          Boolean(telegram.enabled && telegram.botToken && telegram.chatId),
+          '找 @BotFather 建机器人拿 token；chatId 可以是你的用户 id 或群 id（负数）。',
+          [
+            ['botToken', 'Bot Token', '123456:ABC-DEF...'],
+            ['chatId', 'Chat ID', '你的用户 id 或 -1001234567890'],
+          ],
+        ),
+        channelBlock(
+          'Slack',
+          'slack',
+          slack,
+          Boolean(slack.enabled && (slack.webhook || (slack.botToken && slack.channel))),
+          '两种方式二选一：Incoming Webhook 最简单；或填 Bot Token + Channel。',
+          [
+            ['webhook', 'Incoming Webhook（方式一）', 'https://hooks.slack.com/services/...'],
+            ['botToken', 'Bot Token（方式二）', 'xoxb-...'],
+            ['channel', 'Channel id（配方式二）', 'C0123456789'],
+          ],
+        ),
+        channelBlock(
+          'Discord',
+          'discord',
+          discord,
+          Boolean(discord.enabled && discord.webhook),
+          '频道设置 → 整合 → Webhook → 新建 → 复制 URL。通知不会触发 @ 提醒。',
+          [['webhook', 'Webhook 地址', 'https://discord.com/api/webhooks/...']],
+        ),
+        channelBlock(
+          'QQ 机器人',
+          'qq',
+          qq,
+          Boolean(qq.enabled && qq.appId && qq.appSecret && (qq.openid || qq.groupOpenid)),
+          '需在 QQ 开放平台注册机器人。目标二选一：单聊填 openid，群聊填 groupOpenid。',
+          [
+            ['appId', 'AppID', '102xxxxxx'],
+            ['appSecret', 'AppSecret', '机器人密钥'],
+            ['openid', 'openid（单聊）', '留空则用群聊'],
+            ['groupOpenid', 'groupOpenid（群聊）', '群会话 id'],
+          ],
+        ),
+        channelBlock(
+          '邮件（SMTP）',
+          'email',
+          email,
+          Boolean(email.enabled && email.host && email.user && email.pass && email.to),
+          '发件服务器 + 应用专用密码（多数邮箱需先开「SMTP 服务」并生成授权码，不要用登录密码）。',
+          [
+            ['host', 'SMTP 服务器', 'smtp.qq.com'],
+            ['user', '发件账号', 'you@example.com'],
+            ['pass', '授权码 / 密码', '应用专用密码'],
+            ['to', '收件地址', 'you@example.com'],
+          ],
+        ),
+
+        starMsg !== '' && h(
+          'p',
+          { className: 'tn-hint', role: 'status', style: { margin: '0 0 8px' } },
+          starMsg,
+        ),
         saveMsg !== '' &&
           h(
             'div',
