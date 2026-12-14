@@ -1,6 +1,6 @@
 {
   "name": "@morgan9668/dsh-task-notify",
-  "version": "1.9.8",
+  "version": "1.9.9",
   "type": "module",
   "description": "TaskNotify：每个回合结束后，把任务概要、耗时与 token 消耗推送到飞书 / 钉钉 / 企业微信群机器人（微信通道预留）；新增 DSH 内部通知——整个程序背景按配置的次数、时长与颜色闪动。",
   "author": "chenzhao",
@@ -33,7 +33,7 @@
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.4"
