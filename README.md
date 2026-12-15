@@ -1,11 +1,19 @@
 # 任务完成通知 · @morgan9668/dsh-task-notify
 
+> 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
+
 每个回合结束后，把 **任务概要 + 耗时 + token 消耗** 推送到你配置的群机器人；
 或者勾上 **DSH 内部通知**，让整个程序背景闪几下——手机上、本机上都第一时间知道。
 
 ## 安装
 
 在 DSH 里：**设置 → 插件 → 添加插件**，粘贴包名 `@morgan9668/dsh-task-notify`。
+
+也可用命令行安装：
+
+```sh
+dsh plugin --profile web add @morgan9668/dsh-task-notify
+```
 
 装完重启 DSH，然后打开 **设置 → 任务完成通知** 配置渠道。
 
